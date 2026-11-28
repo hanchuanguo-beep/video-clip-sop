@@ -2,8 +2,12 @@
 """本地网页工作台:看待办、看复盘、挑切片、看片、选封面、授权发布、看数据。
 
 用法(在项目根目录):
-  python3 3-工具/工作台/server.py            启动并自动打开浏览器(默认端口 8765)
+  python3 3-工具/工作台/server.py            启动并自动打开浏览器(端口取 配置.工作台端口,默认 8765)
   python3 3-工具/工作台/server.py --port 9000 --no-open
+
+同一台电脑上有两份项目时(比如一份开发、一份正式),在其中一份的 配置.json 里改 "工作台端口",
+并写一句 "环境提醒"(例如"开发环境"):工作台顶部会一直显示这句红字,标题也会带上它,免得点错。
+配置.json 不进 GitHub,这两项只影响本机这一份。
 
 安全:
   - 只监听本机 127.0.0.1,别的电脑访问不到。
@@ -61,6 +65,29 @@ def source_files(sid):
     if (d / "复盘").is_dir():
         out["文档"] = sorted(str(p.relative_to(ROOT)) for p in (d / "复盘").glob("*.md"))
     return out
+
+
+SRC_IN_NOTE = re.compile(r"来源文件[:\uff1a]\s*(.+?)(?:\.(?:json|mp4|mov|m4v|mkv|srt|txt)\b|[;\uff1b,\uff0c\u3001\uff09)\n]|$)")
+
+
+def preview_file(k):
+    """片段出自哪个视频:先看 来源文件 字段,老数据再从 理由 里找"来源文件:..."(文件名可能带空格)。
+    一场只有一段录像时直接用它;有多段却对不上时不猜,返回原因。"""
+    files = source_files(k["source_id"])["视频"]
+    if not files:
+        return None, "找不到这场录像的视频文件(工作区/" + k["source_id"] + "/转录文件/)"
+    want = (k.get("来源文件") or "").strip()
+    if not want:
+        m = SRC_IN_NOTE.search(k.get("理由") or "")
+        want = m[1].strip() if m else ""
+    want = Path(want).stem if want else ""
+    if want:
+        hit = [f for f in files if Path(f).stem == want] or [f for f in files if want in Path(f).stem]
+        if len(hit) == 1:
+            return hit[0], None
+    if len(files) == 1:
+        return files[0], None
+    return None, (f"这场有 {len(files)} 段录像,对不上片段出自哪一段" + (f"(记录里写的是「{want}」)" if want else "(记录里没写来源文件)"))
 
 
 def cover_candidates(folder):
@@ -192,10 +219,8 @@ def state():
         s["监测"] = ws.get(s["source_id"])
     clips = rows(c, "select * from clips order by source_id desc, clip_id")
     for k in clips:
-        files = source_files(k["source_id"])["视频"]
-        want = re.search(r"来源文件[::]\s*([^\s;;,,]+)", k.get("理由") or "")
-        src = next((f for f in files if want and want[1] in f), files[0] if files else None)
-        k["预览"] = {"文件": src, "起": secs(k["起始"]), "止": secs(k["结束"])}
+        src, err = preview_file(k)
+        k["预览"] = {"文件": src, "起": secs(k["起始"]), "止": secs(k["结束"]), "错误": err}
         k["成片"] = rel(k.get("成片文件"))
         k["封面候选"] = cover_candidates(k.get("本地文件夹"))
         k["封面参考"] = cover_refs(k.get("本地文件夹"))
@@ -229,9 +254,10 @@ def state():
                               f"round(avg(完播率),4) 平均完播率, round(avg(涨粉),1) 平均涨粉 from v_performance "
                               f"where 时间档 in ('72h','7d') group by 1 order by 平均播放 desc")
     pref = prefs(c)
+    busy = stuck_marks(c, sources, clips, pubs)
     c.close()
     return {"文件夹": folder_info(), "项目路径": str(ROOT), "待办": todo, "素材": sources, "切片": clips, "发布": pubs, "最近操作": events, "分组": groups,
-            "收件": inbox_files(), "偏好": pref,
+            "收件": inbox_files(), "偏好": pref, "环境提醒": db.CFG.get("环境提醒") or "", "AI在做": sorted(busy),
             "配置": {k: db.CFG.get(k) for k in ("发布平台", "成片时长", "驱动AI", "剪辑工具", "自动执行", "封面图形风格", "发布排期", "AI代审", "重剪上限")},
             "可选设置": settings_options(), "自动处理": auto_status()}
 
@@ -243,16 +269,18 @@ def prefs(c):
     except sqlite3.OperationalError:
         ds = []
     gates = {}
-    tags = {}
+    tags, good = {}, {}
     for d in ds:
-        g = gates.setdefault(d["关卡"], {"次数": 0, "采纳": 0, "否定": 0})
+        g = gates.setdefault(d["关卡"], {"次数": 0, "采纳": 0, "否定": 0, "批注": 0})
         g["次数"] += 1
         g["采纳"] += 1 if d["采纳"] else 0
         g["否定"] += 1 if d["否定"] else 0
-        for t in (d["标签"] or "").replace(",", ",").split(","):
+        g["批注"] += 1 if (d["备注"] or "").strip() else 0
+        bucket = good if d["采纳"] else tags      # 有采纳:标签说的是选中的好在哪;只有否定:标签是不要的原因
+        for t in (d["标签"] or "").replace("\uff0c", ",").split(","):
             if t.strip():
-                tags.setdefault(d["关卡"], {}).setdefault(t.strip(), 0)
-                tags[d["关卡"]][t.strip()] += 1
+                bucket.setdefault(d["关卡"], {}).setdefault(t.strip(), 0)
+                bucket[d["关卡"]][t.strip()] += 1
     # 挑片段:按选题类型/钩子类型/优先级看你选中的比例(只算已经挑过的)
     pick = {}
     for dim in ("选题类型", "钩子类型", "优先级"):
@@ -265,7 +293,7 @@ def prefs(c):
     for d in (ROOT / "学习" / "提案", ROOT / "data" / "数据复盘"):
         if d.is_dir():
             props += [str(p.relative_to(ROOT)) for p in sorted(d.glob("*.md"), key=lambda x: -x.stat().st_mtime)[:10]]
-    return {"关卡": gates, "标签": tags, "挑片": pick, "高优先级": hi, "最近": ds[:30], "提案": props,
+    return {"关卡": gates, "标签": tags, "优点": good, "挑片": pick, "高优先级": hi, "最近": ds[:30], "提案": props,
             "偏好文件": "学习/我的偏好.md" if (ROOT / "学习" / "我的偏好.md").exists() else None}
 
 
@@ -280,6 +308,7 @@ def write_pref_file():
     except sqlite3.OperationalError:
         ds = []
     title = {r["clip_id"]: r["标题"] for r in rows(c, "select clip_id,标题 from clips")}
+    title.update({r["source_id"]: r["标题"] for r in rows(c, "select source_id,标题 from sources")})
     c.close()
     f = ROOT / "学习" / "我的偏好.md"
     f.parent.mkdir(exist_ok=True)
@@ -300,9 +329,9 @@ def write_pref_file():
             if d["否定"]:
                 bits.append("❌ 否定 " + "、".join(name(x) for x in d["否定"].split("|")))
             if d["标签"]:
-                bits.append("标签:" + d["标签"])
+                bits.append(("好在:" if d["采纳"] else "原因:") + d["标签"])
             if d["备注"]:
-                bits.append("备注:" + d["备注"].replace("\n", " ")[:200])
+                bits.append("批注:" + d["备注"].replace("\n", " ")[:200])
             out.append(f"- {d['时间'][5:16].replace('T', ' ')} " + ";".join(bits))
         out.append("")
     f.write_text("\n".join(out) + "\n" + PREF_MARK + mine)
@@ -381,6 +410,16 @@ def action(a):
         return pick_clips(a)
     if kind == "其余不剪":
         return rest_off(a)
+    if kind in ("整场不剪", "重新复盘"):
+        return source_action(kind, a)
+    if kind == "整场改回":
+        return restore({"对象": "source", "id": oid})
+    if kind == "不做了":
+        return ai_close(a)
+    if kind == "改回":
+        return restore(a)
+    if kind == "成片不要了":
+        return drop_cut(a)
     if kind == "恢复":
         return resume(a)
     if kind == "现在重试":
@@ -419,10 +458,13 @@ def action(a):
     if kind == "发布状态":
         if a.get("状态") not in PUB_STATES:
             return False, "不支持的状态"
-        ok, out = run_db("set", "pub", oid, a["状态"], "--by", "人工", "--note", note)
+        tags, memo = tags_of(a), (a.get("批注") or "").strip()[:1000]
+        if a["状态"] == "已废弃" and not (tags or memo):
+            return False, "不发的话,点个原因或写一句为什么"
+        ok, out = run_db("set", "pub", oid, a["状态"], "--by", "人工", "--note", note + reason_text(tags, memo))
         if ok and a["状态"] in ("待发布", "已废弃"):
             decide("确认发布", oid, oid if a["状态"] == "待发布" else "", oid if a["状态"] == "已废弃" else "",
-                   "", pub_edit_note(oid))
+                   ",".join(tags), ";".join(x for x in (memo, pub_edit_note(oid)) if x))
         if ok:
             clear_cooldown([oid])
         return ok, out
@@ -453,15 +495,26 @@ def clip_row(cid):
     return (dict(r) if r else None), pubs
 
 
+def tags_of(a):
+    return [t.strip() for t in (a.get("标签") or []) if isinstance(t, str) and t.strip()][:10]
+
+
+def reason_text(tags, memo):
+    return (("【" + "、".join(tags) + "】") if tags else "") + memo
+
+
 def pick_clips(a):
-    """挑片段:剪/不剪,每条可带"给 AI 的剪辑要求";不剪可带原因标签。每条都记一条挑选决策。"""
+    """挑片段:剪/不剪。剪的可带"给 AI 的剪辑要求"(教这一条怎么剪)和优点标签+批注(教以后多挑这类);
+    不剪的带原因标签+批注。一次不剪好几条时,原因必填。每条都记一条挑选决策。"""
     st = a.get("状态")
     if st not in ("待剪", "放弃"):
         return False, "状态只能是待剪或放弃"
     items = [x for x in (a.get("items") or []) if isinstance(x, dict) and ID_RE.match(str(x.get("id", "")))]
     if not items:
         return False, "没有选中的片段"
-    tags = ",".join(t for t in (a.get("标签") or []) if isinstance(t, str))
+    tags, memo = tags_of(a), (a.get("批注") or a.get("备注") or "").strip()[:1000]
+    if st == "放弃" and len(items) > 1 and not (tags or memo):
+        return False, "一次不剪好几条时,点个原因或写一句为什么"
     outs, ok = [], True
     for it in items:
         cid, req = it["id"], (it.get("剪辑要求") or "").strip()[:1000]
@@ -469,26 +522,259 @@ def pick_clips(a):
             o, t = run_db("update", "clip", cid, f"剪辑要求={req}", "--by", "人工")
             ok &= o
             outs.append(t)
-        o, t = run_db("set", "clip", cid, st, "--by", "人工", "--note", "工作台:" + ("剪辑要求:" + req if req else (a.get("备注") or "挑选")))
+        why = reason_text(tags, memo)
+        o, t = run_db("set", "clip", cid, st, "--by", "人工", "--note", "工作台:" + (";".join(
+            x for x in (why and ("优点:" if st == "待剪" else "不剪:") + why, req and "剪辑要求:" + req) if x) or "挑选"))
         ok &= o
         outs.append(t)
         if o:
-            decide("挑选", cid, cid if st == "待剪" else "", cid if st == "放弃" else "", tags, req or (a.get("备注") or ""))
+            decide("挑选", cid, cid if st == "待剪" else "", cid if st == "放弃" else "", ",".join(tags),
+                   ";".join(x for x in (memo, req and "剪辑要求:" + req) if x))
     clear_cooldown([x["id"] for x in items])
     return ok, "\n".join(outs)
 
 
 def rest_off(a):
-    """这一场录像挑完了:没勾的候选明确记为"不剪(未选)",以后分析偏好时能分清"不要"和"还没看"。"""
+    """这一场录像挑完了:没勾的候选都记为不剪,原因必填,以后分析偏好时能分清"不要"和"还没看"。"""
     sid = a.get("source_id", "")
     if not ID_RE.match(sid):
         return False, "素材 ID 不合法"
+    tags, memo = tags_of(a), (a.get("批注") or "").strip()[:1000]
+    if not (tags or memo):
+        return False, "点个原因或写一句为什么剩下的都不剪"
     c = db.conn()
     ids = [r[0] for r in c.execute("select clip_id from clips where source_id=? and 状态='候选'", (sid,))]
     c.close()
     if not ids:
         return True, "这场录像没有剩下的候选"
-    return pick_clips({"状态": "放弃", "items": [{"id": i} for i in ids], "标签": ["未选"], "备注": "挑选完成时没勾(未选)"})
+    return pick_clips({"状态": "放弃", "items": [{"id": i} for i in ids], "标签": tags, "批注": memo or "挑完这场时剩下的"})
+
+
+def source_action(kind, a):
+    """整场录像:整场不剪(原因必填,剩下的候选一起不剪)/ 让 AI 重新复盘 / 从「不做了」改回。"""
+    sid = a.get("id", "")
+    if not ID_RE.match(sid):
+        return False, "素材 ID 不合法"
+    c = db.conn()
+    r = c.execute("select 状态 from sources where source_id=?", (sid,)).fetchone()
+    ks = rows(c, "select clip_id,状态 from clips where source_id=?", sid)
+    c.close()
+    if not r:
+        return False, "找不到这场录像"
+    tags, memo = tags_of(a), (a.get("批注") or "").strip()[:1000]
+    why = reason_text(tags, memo)
+    if kind == "整场不剪":
+        if not why:
+            return False, "整场不剪要写原因:点个原因或写一句为什么"
+        busy = [k["clip_id"] for k in ks if k["状态"] not in ("候选", "放弃")]
+        if busy:
+            return False, f"这场已经有 {len(busy)} 条片段在剪或已剪好({'、'.join(busy[:3])}),不能整场不剪;请单条处理"
+        cand = [k["clip_id"] for k in ks if k["状态"] == "候选"]
+        if cand:
+            ok, out = pick_clips({"状态": "放弃", "items": [{"id": i} for i in cand], "标签": tags, "批注": memo or "整场不剪"})
+            if not ok:
+                return ok, out
+        ok, out = run_db("set", "source", sid, "已废弃", "--by", "人工", "--note", "工作台:整场不剪:" + why)
+        if ok:
+            decide("整场录像", sid, "", sid, ",".join(tags), memo)
+        return ok, out
+    if kind == "重新复盘":
+        if ks:
+            return False, "这场已经有片段了,重新复盘会重复挑;要重来请先在「不做了」里处理那些片段"
+        ok, out = run_db("set", "source", sid, "已整理", "--by", "人工", "--note", "工作台:让 AI 重新复盘" + (":" + why if why else ""))
+        if ok:
+            decide("整场录像", sid, sid, "", ",".join(tags), "重新复盘" + (":" + memo if memo else ""))
+            clear_cooldown([sid])
+        return ok, out
+    return False, "未知动作"
+
+
+def drop_cut(a):
+    """成片剪好了但不要了(看片时):不再重剪,原因必填。"""
+    cid = a.get("id", "")
+    if not ID_RE.match(cid):
+        return False, "ID 不合法"
+    tags, memo = tags_of(a), (a.get("批注") or "").strip()[:1000]
+    if not (tags or memo):
+        return False, "点个原因或写一句为什么这条不要了"
+    ok, out = run_db("set", "clip", cid, "放弃", "--by", "人工", "--note", "工作台:成片不要了:" + reason_text(tags, memo))
+    if ok:
+        decide("看片", cid, "", cid, ",".join(tags), "成片不要了" + (":" + memo if memo else ""))
+        clear_cooldown([cid])
+    return ok, out
+
+
+def lock_info():
+    """AI 此刻在做的环节、对象、开始时间(data/.watch.lock);进程已经不在了就当没在做。"""
+    lock = ROOT / "data" / ".watch.lock"
+    if not lock.exists():
+        return {}
+    lines = lock.read_text(errors="ignore").splitlines()
+    try:
+        info = json.loads(lines[1]) if len(lines) > 1 else {}
+    except ValueError:
+        info = {}
+    pid = info.get("pid") or (re.search(r"pid=(\d+)", lines[0] if lines else "") or [None, None])[1]
+    if pid:
+        try:
+            os.kill(int(pid), 0)
+        except (OSError, ValueError):
+            return {}
+    return info
+
+
+CLOSE_GATE = {"AI 出问题": db.FAULT_GATE, "不想要了": "中途不做"}
+CLOSABLE = {"source": {"待整理": "整理录像", "已整理": "转写复盘", "需人工": "出错待处理"},
+            "clip": {"待剪": "剪辑", "剪辑中": "剪辑", "已通过": "写文案/做封面", "需人工": "出错待处理"}}
+
+
+def ai_close(a):
+    """AI 环节里手动关掉(不做了)。AI 正在做的不能关;原因必填,分两类:
+    AI 出问题(记进「AI 故障」,不算口味)/ 不想要了(记进「中途不做」,算口味)。"""
+    kind, oid, why_kind = a.get("对象"), a.get("id", ""), a.get("类别")
+    if kind not in CLOSABLE or not ID_RE.match(oid):
+        return False, "参数不对"
+    gate = CLOSE_GATE.get(why_kind)
+    if not gate:
+        return False, "要说清是「AI 出问题」还是「不想要了」"
+    tags, memo = tags_of(a), (a.get("批注") or "").strip()[:1000]
+    if not (tags or memo):
+        return False, "关掉要写原因:点个原因或写一句为什么"
+    c = db.conn()
+    table, key = ("sources", "source_id") if kind == "source" else ("clips", "clip_id")
+    r = c.execute(f"select 状态 from {table} where {key}=?", (oid,)).fetchone()
+    ks = rows(c, "select clip_id,状态 from clips where source_id=?", oid) if kind == "source" else []
+    ps = rows(c, "select publish_id,平台,状态 from publishes where clip_id=?", oid) if kind == "clip" else []
+    c.close()
+    if not r:
+        return False, "找不到记录"
+    stage = CLOSABLE[kind].get(r[0])
+    if not stage:
+        return False, f"现在是「{r[0]}」,这一步不在 AI 手上,请用卡片上的按钮处理"
+    busy = set(lock_info().get("对象") or [])
+    if busy & ({oid} | {k["clip_id"] for k in ks} | {p["publish_id"] for p in ps}):
+        return False, "AI 正在做这一条,现在关会和它写回的结果打架;等它做完或出错后再关"
+    if any(k["状态"] not in ("候选", "放弃") for k in ks):
+        return False, "这场已经有片段在剪或剪好了,请单条处理那些片段"
+    live = [p["平台"] for p in ps if p["状态"] in ("待发布", "已定时", "已发布")]
+    if live:
+        return False, f"{'、'.join(live)} 已经授权或发出,要先撤回,才能整条关掉"
+    note = f"工作台:不做了({why_kind}·{stage}):" + reason_text(tags, memo)
+    for k in ks:
+        if k["状态"] == "候选":
+            run_db("set", "clip", k["clip_id"], "放弃", "--by", "人工", "--note", note)
+    for p in ps:
+        if p["状态"] in ("草稿", "需人工"):
+            run_db("set", "pub", p["publish_id"], "已废弃", "--by", "人工", "--note", note)
+    ok, out = run_db("set", kind, oid, "已废弃" if kind == "source" else "放弃", "--by", "人工", "--note", note)
+    if ok:
+        decide(gate, oid, "", oid, ",".join(tags), stage + (":" + memo if memo else ""))
+        clear_cooldown([oid])
+    return ok, out
+
+
+RESTORE_TO = {"source": ("已废弃", {"待整理", "已整理", "已复盘"}, "已复盘"),
+              "clip": ("放弃", {"候选", "待剪", "已剪辑", "已通过"}, "候选")}
+
+
+def state_before(c, kind, oid, cur):
+    """关掉(cur)之前在哪一步;中间隔着「需人工」就再往前找,「剪辑中」算回「待剪」。"""
+    evs = c.execute("select 旧值,新值 from events where 对象=? and 对象ID=? and 动作 in ('改状态','看片打回') "
+                    "order by id desc", (kind, oid)).fetchall()
+    want = cur
+    for old, new in evs:
+        if new != want:
+            continue
+        if old == "需人工":
+            want = "需人工"
+            continue
+        return "待剪" if old == "剪辑中" else old
+    return None
+
+
+def restore(a):
+    """从「不做了」改回:回到关掉之前那一步。整条关掉时一起废弃的平台草稿也恢复。"""
+    kind, oid = a.get("对象"), a.get("id", "")
+    if kind not in RESTORE_TO or not ID_RE.match(oid):
+        return False, "参数不对"
+    off, ok_to, default = RESTORE_TO[kind]
+    c = db.conn()
+    table, key = ("sources", "source_id") if kind == "source" else ("clips", "clip_id")
+    r = c.execute(f"select 状态 from {table} where {key}=?", (oid,)).fetchone()
+    if not r or r[0] != off:
+        c.close()
+        return False, "这条不在「不做了」里"
+    to = state_before(c, kind, oid, off)
+    to = to if to in ok_to else default
+    pubs = [x[0] for x in c.execute("select publish_id from publishes p where clip_id=? and 状态='已废弃' and exists "
+                                    "(select 1 from events e where e.对象='pub' and e.对象ID=p.publish_id and e.新值='已废弃' "
+                                    "and e.备注 like '%不做了(%')", (oid,))] if kind == "clip" and to == "已通过" else []
+    c.close()
+    ok, out = run_db("set", kind, oid, to, "--by", "人工", "--note", "工作台:从「不做了」改回")
+    if ok:
+        for pid in pubs:
+            run_db("set", "pub", pid, "草稿", "--by", "人工", "--note", "工作台:随片段一起改回")
+        clear_cooldown([oid])
+    return ok, out
+
+
+def stuck_marks(c, sources, clips, pubs):
+    """AI 环节卡住提醒:正在做的超过「运行分钟」、排队超过「排队小时」、剪到一半中断。只提醒,不改状态。"""
+    from datetime import datetime
+    cfg = db.CFG.get("卡住提醒") or {}
+    run_min, queue_h = float(cfg.get("运行分钟", 60)), float(cfg.get("排队小时", 12))
+    li = lock_info()
+    busy = set(li.get("对象") or [])
+    now = datetime.now(db.TZ)
+
+    def age_h(ts):
+        try:
+            return (now - datetime.fromisoformat(ts)).total_seconds() / 3600
+        except (TypeError, ValueError):
+            return None
+    started = age_h(li.get("开始")) if li else None
+    auto = bool(db.CFG.get("自动执行"))
+
+    def mark(oids, st, ts):
+        if busy & set(oids):
+            if started is not None and started * 60 > run_min:
+                return f"AI 已经做了 {int(started * 60)} 分钟,超过 {int(run_min)} 分钟的提醒线;最长 3 小时会被自动中断,中断后可以重试或关掉"
+            return None
+        h = age_h(ts)
+        if h is None:
+            return None
+        if st == "剪辑中" and h > 0.2:
+            return "上次剪到一半中断了(AI 没在做它);可以现在重试,或者关掉"
+        if auto and h > queue_h:
+            return f"在这一步停了 {int(h)} 小时还没往下走(提醒线 {int(queue_h)} 小时);可以现在重试,或者关掉"
+        return None
+    for s in sources:
+        s["卡住"] = mark([s["source_id"]], s["状态"], s.get("更新时间")) if s["状态"] in ("待整理", "已整理") else None
+    by_clip = {}
+    for p in pubs:
+        by_clip.setdefault(p["clip_id"], []).append(p)
+    plats = db.CFG.get("发布平台") or []
+    for k in clips:
+        ps = by_clip.get(k["clip_id"], [])
+        ai_pubs = [p for p in ps if p["状态"] == "待发布" or (p["状态"] == "草稿" and not (p["封面竖"] or p.get("封面")) and not k["封面候选"])
+                   or (p["状态"] == "草稿" and (p["封面竖"] or p.get("封面")) and not p["封面横"])]
+        copy = k["状态"] == "已通过" and any(pl not in {p["平台"] for p in ps} for pl in plats)
+        if k["状态"] in ("待剪", "剪辑中"):
+            k["卡住"] = mark([k["clip_id"]], k["状态"], k.get("更新时间"))
+        elif k["状态"] == "已通过" and (copy or ai_pubs):
+            ts = max([k.get("更新时间") or ""] + [p.get("更新时间") or "" for p in ps]) or None
+            k["卡住"] = mark([k["clip_id"]] + [p["publish_id"] for p in ps], "", ts)
+        else:
+            k["卡住"] = None
+        k["可关"] = k["状态"] in CLOSABLE["clip"] and not any(p["状态"] in ("待发布", "已定时", "已发布") for p in ps)
+        if k["状态"] == "放弃":
+            to = state_before(c, "clip", k["clip_id"], "放弃")
+            k["改回到"] = to if to in RESTORE_TO["clip"][1] else "候选"
+    for s in sources:
+        if s["状态"] == "已废弃":
+            to = state_before(c, "source", s["source_id"], "已废弃")
+            s["改回到"] = to if to in RESTORE_TO["source"][1] else "已复盘"
+    return busy
 
 
 RESUME = {  # (对象, 当前状态) -> 允许的去向 {目标状态: 按钮说明}
@@ -989,7 +1275,7 @@ class H(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description="视频剪辑 SOP 本地工作台")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=int(db.CFG.get("工作台端口") or 8765))
     ap.add_argument("--no-open", action="store_true")
     a = ap.parse_args()
     if not db.DB.exists():

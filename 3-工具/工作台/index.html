@@ -91,6 +91,10 @@ input:focus,textarea:focus{outline:none;border-color:var(--gold)}
 input[type=checkbox]{width:auto}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.tag{border:1px solid var(--line);background:#1a1e26;color:var(--dim);border-radius:16px;padding:2px 10px;font-size:12px;cursor:pointer;user-select:none}
 .tag.on{border-color:var(--gold);color:var(--gold);background:#2a2410}
+.judge{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:12px}.judge .jh{font-weight:700;font-size:14px}.judge .jh small{font-weight:400;color:var(--dim);font-size:12px;margin-left:6px}
+.judge.good{border-color:#24533d;background:#121b17}.judge.good .jh{color:var(--ok)}.judge.good .tag.on{border-color:var(--ok);color:var(--ok);background:#15291f}
+.vc.stuck{border-left:3px solid #e0913a}.chip.stuck{border-color:#5a4020;color:#ffd2a0}.chip.stuck b{color:#e0913a}
+.judge.bad{border-color:#5a2a2e;background:#1c1416}.judge.bad .jh{color:var(--bad)}.judge.bad .tag.on{border-color:var(--bad);color:var(--bad);background:#2d1719}
 .drop{border:1.5px dashed #3b4250;border-radius:12px;padding:14px;text-align:center;color:var(--dim);font-size:13px;cursor:pointer;margin-top:8px}.drop.over{border-color:var(--gold);color:var(--gold)}
 .cand{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px}.cand .txt{flex:1}
 details{margin-top:10px}summary{cursor:pointer;color:var(--dim);font-size:13px}
@@ -104,6 +108,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 8px;b
 #modal .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;width:min(480px,92vw)}
 #modal h3{font-size:17px}#modal .btns{justify-content:flex-end;margin-top:18px}
 #toast{position:fixed;right:22px;bottom:22px;max-width:440px;background:#1f242d;border:1px solid var(--line);padding:12px 16px;border-radius:12px;display:none;white-space:pre-wrap;z-index:60;font-size:13px}
+#envbar{display:none;position:sticky;top:-22px;z-index:15;margin:-22px -26px 16px;padding:9px 26px;background:#5a1414;border-bottom:2px solid var(--bad);color:#fff;font-weight:600;font-size:13.5px}
 .help{background:#14202e;border:1px solid #23405e;border-radius:12px;padding:12px 14px;font-size:13px;color:#b9cde3;margin-bottom:16px}
 </style>
 </head>
@@ -117,7 +122,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 8px;b
   <button class="nav" data-p="folders">📁 文件夹</button>
   <div class="foot"><div id="live"></div><div id="auto"></div><div id="gates"></div><div id="settings"></div><div id="proj" style="margin-top:12px"></div><button class="btn sm" style="margin-top:8px" onclick="load(true)">刷新</button></div>
 </aside>
-<main><div class="wrap" id="main"><div class="empty">加载中…</div></div></main>
+<main><div id="envbar"></div><div class="wrap" id="main"><div class="empty">加载中…</div></div></main>
 <div id="mask" onclick="closeDrawer()"></div>
 <div id="drawer"></div>
 <div class="bulk" id="bulk"></div>
@@ -148,7 +153,7 @@ const COLS=[["inbox","📥","收件","ai"],["sort","🗂","整理","ai"],["recap
   ["copy","✍️","写文案","ai"],["cover","🎨","做封面","ai"],["coverpick","👤","选封面","me"],["auth","👤","确认发布","me"],["pub","⏰","定时发布","ai"],["data","📊","数据复盘","ai"]];
 const CI=Object.fromEntries(COLS.map((c,i)=>[c[0],i]));
 const GATE={pick:"挑选",review:"看片",coverpick:"选封面",auth:"确认发布"};
-const ME_DO={pick:"挑一下要不要剪",review:"看成片,通过或打回",coverpick:"选一张封面",auth:"确认文案和封面,授权定时发布"};
+const ME_DO={recap:"AI 觉得这场没有能剪的:确认整场不剪,或让 AI 重新复盘",pick:"挑一下要不要剪",review:"看成片,通过或打回",coverpick:"选一张封面",auth:"确认文案和封面,授权定时发布"};
 const AB={抖音:"抖",视频号:"视",小红书:"红",B站:"B"};
 const PIC={草稿:"✎",待发布:"⏳",已定时:"⏰",已发布:"✅",需人工:"⚠️",已废弃:"✕",已撤回:"↩"};
 const gateOn=col=>GATE[col]&&(S.配置.AI代审||{})[GATE[col]];
@@ -181,27 +186,28 @@ function items(){
   for(const s of S.素材){const n=S.切片.filter(k=>k.source_id===s.source_id).length;let col;
     if(s.状态==="待整理")col="sort";else if(s.状态==="已整理")col="recap";
     else if(s.状态==="需人工")col=s.之前==="待整理"?"sort":"recap";
-    else if(s.状态==="已复盘"&&!n)col="recap";else continue;
-    const err=s.状态==="需人工",run=running([s.source_id]);
+    else if(s.状态==="已复盘"&&!n)col="recap";else if(s.状态==="已废弃")col="off";else continue;
+    const err=s.状态==="需人工",run=running([s.source_id]),zero=s.状态==="已复盘";
     out.push({type:"source",id:s.source_id,ids:[s.source_id],title:s.标题||s.source_id,col,s,objs:[s],
-      state:err?"err":run?"run":s.状态==="已复盘"?"done":"queue",
-      label:err?"出错了":run?(col==="sort"?"整理中":"转写复盘中"):s.状态==="已复盘"?"没挑出可剪的片段":col==="sort"?"排队整理":"排队转写复盘"})}
+      state:col==="off"?"off":err?"err":s.卡住?"stuck":run?"run":zero?"me":"queue",
+      label:col==="off"?(s.备注||"").includes("不做了(")?"不做了":"整场不剪":err?"出错了":s.卡住?"可能卡住了":run?(col==="sort"?"整理中":"转写复盘中"):zero?"没挑出片段 · 等你确认":col==="sort"?"排队整理":"排队转写复盘"})}
   for(const k of S.切片){const ps=pubsOf(k.clip_id),col=clipCol(k,ps),ids=[k.clip_id,...ps.map(p=>p.publish_id)];
     const objs=[k,...ps],errP=ps.filter(p=>p.状态==="需人工"),err=k.状态==="需人工"||errP.length>0,run=running(ids);
     const me=COLS[CI[col]]&&COLS[CI[col]][3]==="me"&&!gateOn(col);
     let label;
-    if(col==="off")label=k.状态==="放弃"?"不剪了":"决定不发";
+    if(col==="off")label=k.状态!=="放弃"?"决定不发":(k.备注||"").split("\n").filter(l=>l.trim()).pop()?.includes("不做了(")?"不做了":"不剪了";
     else if(err)label="出错了";
     else if(me)label="等你";
+    else if(k.卡住)label="可能卡住了";
     else if(gateOn(col))label="AI 代审中";
     else if(run)label="进行中";
     else if(col==="pub"){const t=activePubs(ps).filter(p=>p.状态==="已定时").map(p=>p.发布时间).sort()[0];label=activePubs(ps).some(p=>p.状态==="待发布")?"排队设定时":t?"已定时 "+hm(t):"已定时"}
     else if(col==="data")label="已发布";
     else label="排队中";
     out.push({type:"clip",id:k.clip_id,ids,title:k.标题,col,k,ps,objs,errP,
-      state:col==="off"?"off":err?"err":me?"me":run?"run":["pub","data"].includes(col)&&!activePubs(ps).some(p=>p.状态==="待发布")?"ok":"queue",label})}
+      state:col==="off"?"off":err?"err":me?"me":k.卡住?"stuck":run?"run":["pub","data"].includes(col)&&!activePubs(ps).some(p=>p.状态==="待发布")?"ok":"queue",label})}
   return out}
-const mineItems=()=>items().filter(x=>x.state==="me"||x.state==="err");
+const mineItems=()=>items().filter(x=>["me","err","stuck"].includes(x.state));
 
 /* "下一步:谁、大约何时" */
 function nextText(x){
@@ -209,7 +215,7 @@ function nextText(x){
   if(x.state==="me")return "👤 下一步:你 — "+ME_DO[x.col];
   if(x.state==="err")return "👤 下一步:你 — 看原因,点下面的按钮继续";
   if(x.state==="off")return "";
-  if(x.state==="done")return "复盘写好了,这场没有挑出能剪的片段(点开看复盘)";
+  if(x.state==="stuck")return "⏳ "+((x.s||x.k).卡住||"可能卡住了");
   if(x.type==="file"&&x.f.状态==="还在写入")return `录像还在写入,约 ${dur(Math.max(60,x.f.可开始秒))}后开始整理`;
   if(x.state==="run"){const sec=L&&L.开始?Math.max(0,Math.round((Date.now()-new Date(L.开始))/1000)):0;return `🤖 AI 正在做 · 已 ${dur(sec)}`}
   if(x.col==="pub"&&x.state==="ok"){const t=activePubs(x.ps).filter(p=>p.状态==="已定时").map(p=>p.发布时间).sort()[0];return `⏰ ${hm(t)} 平台自动发出;到点后 AI 去后台核对、回填链接`}
@@ -244,15 +250,19 @@ const needLogin=p=>/登录|扫码|login/i.test(p.原因||"");
 function render(){
   document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("on",b.dataset.p===page));
   const m=mineItems(),b=$("#b-board");b.style.display=m.length?"":"none";b.textContent=m.length;b.classList.toggle("red",m.some(x=>x.state==="err"));
-  $("#proj").textContent="项目:"+S.项目路径;renderSettings();
+  $("#proj").textContent="项目:"+S.项目路径;renderSettings();renderEnv();
   $("#main").className="wrap"+(page==="board"?" wide":"");
   $("#main").innerHTML=({board,sources,data,prefs,folders})[page]();
   renderBulk();
 }
+/* 配置.环境提醒:同一台电脑开着两份工作台时,标出这一份是哪个环境 */
+function renderEnv(){const t=S.环境提醒||"",e=$("#envbar");e.style.display=t?"block":"none";e.textContent="⚠️ "+t;
+  document.title=(t?"【"+t.split(/[:\uff1a,\uff0c]/)[0]+"】":"")+"视频剪辑 SOP 工作台";
+  if(t&&!sessionStorage.envSeen){sessionStorage.envSeen=1;modal("⚠️ "+t.split(/[:\uff1a,\uff0c]/)[0],esc(t)+`<br><br>项目:${esc(S.项目路径)}<br>端口:${esc(location.port)}`,"知道了",()=>{})}}
 function board(){
-  const xs=items(),m=xs.filter(x=>x.state==="me"||x.state==="err").sort((a,b)=>(b.state==="err")-(a.state==="err")||CI[a.col]-CI[b.col]);
+  const xs=items(),m=xs.filter(x=>["me","err","stuck"].includes(x.state)).sort((a,b)=>(b.state==="err")-(a.state==="err")||(b.state==="stuck")-(a.state==="stuck")||CI[a.col]-CI[b.col]);
   const off=xs.filter(x=>x.state==="off");
-  const chips=(showAllTodo?m:m.slice(0,8)).map(x=>`<span class="chip ${x.state}" onclick="openItem('${esc(x.type)}','${esc(x.id)}')"><b>${x.state==="err"?"⚠️ 出错":esc(COLS[CI[x.col]][2])}</b><span>${esc(x.title)}</span></span>`).join("");
+  const chips=(showAllTodo?m:m.slice(0,8)).map(x=>`<span class="chip ${x.state}" onclick="openItem('${esc(x.type)}','${esc(x.id)}')"><b>${x.state==="err"?"⚠️ 出错":x.state==="stuck"?"⏳ 卡住":esc(COLS[CI[x.col]][2])}</b><span>${esc(x.title)}</span></span>`).join("");
   const inboxN=(S.收件||[]).length;
   let h=`<div class="topbar"><h2>工作台</h2><span class="dim">从录像放进来到看数据,每条视频在哪一步、下一步谁来做,都在这里。点卡片看详情。</span>
     <span style="margin-left:auto" class="btns"><button class="btn sm" onclick="openFolder('待加工')">📥 放录像${inboxN?`(${inboxN} 个还没整理)`:""}</button><button class="btn sm" onclick="openFolder('成片')">📂 成片</button></span></div>
@@ -268,8 +278,8 @@ function board(){
   return h}
 function card(x){
   const pick=x.col==="pick"&&x.state==="me"&&x.type==="clip";
-  const cls={me:"me",err:"err",run:"run"}[x.state]||"";
-  const pillCls={me:"me",err:"err",run:"run",queue:"queue",ok:"ok",wait:"",done:"",off:""}[x.state];
+  const cls={me:"me",err:"err",run:"run",stuck:"stuck"}[x.state]||"";
+  const pillCls={me:"me",err:"err",stuck:"err",run:"run",queue:"queue",ok:"ok",wait:"",done:"",off:""}[x.state];
   let h=`<div class="vc ${cls} ${flashId===x.id?"flash":""}" onclick="openItem('${x.type}','${esc(x.id)}')">`;
   if(pick)h+=`<input type="checkbox" class="ck" ${picked.has(x.id)?"checked":""} onclick="event.stopPropagation();togglePick('${esc(x.id)}',this.checked)">`;
   if(x.type!=="clip")h+=`<div class="kind">${x.type==="file"?"🎞 新录像":"🎙 整场录像"}</div>`;
@@ -304,7 +314,9 @@ function flash(id){flashId=id;if(page==="board")render();setTimeout(()=>{flashId
 function togglePick(id,on){on?picked.add(id):picked.delete(id);renderBulk()}
 function renderBulk(){const b=$("#bulk");if(page!=="board"||!picked.size){b.style.display="none";return}
   b.style.display="flex";b.innerHTML=`<span>已选 <b>${picked.size}</b> 个片段</span><button class="btn pri" onclick="bulk('待剪')">✂️ 剪这些</button><button class="btn" onclick="bulk('放弃')">不剪</button><button class="btn" onclick="picked.clear();render()">取消选择</button><span class="dim" style="font-size:12px">要给 AI 写剪辑要求,点开单条</span>`}
-async function bulk(st){const ids=[...picked];if(await act({动作:"挑片段",状态:st,items:ids.map(id=>({id}))},st==="待剪"?`已交给 AI 剪 ${ids.length} 条`:`已标记不剪 ${ids.length} 条`)){picked.clear();render()}}
+async function bulk(st){const ids=[...picked];
+  const go=async(tg,memo)=>{if(await act({动作:"挑片段",状态:st,items:ids.map(id=>({id})),标签:tg||[],批注:memo||""},st==="待剪"?`已交给 AI 剪 ${ids.length} 条`:`已标记不剪 ${ids.length} 条`)){picked.clear();render()}};
+  if(st==="放弃"&&ids.length>1)reasonModal(`这 ${ids.length} 条都不剪?`,"一次不剪好几条时要写原因,AI 才学得到你不要什么。",TAGS.pickOff,"都不剪",go,true);else go()}
 
 /* ================= 左下角:实时状态、开关、设置 ================= */
 let L=null,wasBusy=null,liveSig="";
@@ -370,7 +382,7 @@ function folders(){return `<h2>文件夹</h2><p class="sub">所有东西都在�
   <div class="help" style="margin-top:16px">放录像:直接把视频文件拖进「待加工」。处理完原片会挪到「待加工/已处理」,不会删除。<br>剪好的视频:在「成片」里,每条视频一个文件夹(视频、字幕、文案、封面都在里面)。</div>`}
 function sources(){
   if(!S.素材.length&&!(S.收件||[]).length)return `<h2>录像与复盘</h2><p class="sub">还没有录像。</p><div class="card empty"><button class="btn pri" onclick="openFolder('待加工')">📂 打开待加工文件夹放录像</button></div>`;
-  const pill=s=>s.状态==="需人工"?`<span class="pill err">出错了</span>`:s.状态==="已复盘"?`<span class="pill ok">已复盘</span>`:`<span class="pill queue">${running([s.source_id])?"进行中":s.状态==="已整理"?"排队转写复盘":"排队整理"}</span>`;
+  const pill=s=>s.状态==="需人工"?`<span class="pill err">出错了</span>`:s.状态==="已废弃"?`<span class="pill">整场不剪</span>`:s.状态==="已复盘"?`<span class="pill ok">已复盘</span>`:`<span class="pill queue">${running([s.source_id])?"进行中":s.状态==="已整理"?"排队转写复盘":"排队整理"}</span>`;
   return `<h2>录像与复盘</h2><p class="sub">每场录像 AI 会写一份复盘,并从里面挑出可以剪的片段。</p>`+
    (S.收件||[]).map(f=>`<div class="card"><b>🎞 ${esc(f.文件)}</b> <span class="pill queue">${esc(f.状态)}</span> <span class="dim">${f.大小MB} MB · 在「待加工」里</span></div>`).join("")+
    S.素材.map(s=>{const ks=S.切片.filter(k=>k.source_id===s.source_id);const c=st=>ks.filter(k=>k.状态===st).length;
@@ -379,8 +391,11 @@ function sources(){
     ${s.文件.视频[0]?`<button class="btn sm" onclick="reveal('${esc(s.文件.视频[0])}')">📂 原片位置</button>`:""}</div></div>
     ${s.摘要?`<p style="margin:10px 0 0">${esc(s.摘要)}</p>`:""}
     ${s.状态==="需人工"?`<div class="next err" style="margin:12px 0 0">${errBlock({type:"source",s},false)}</div>`:""}
-    ${c("候选")?`<div class="btns" style="margin-top:10px"><button class="btn sm" onclick="restOff('${esc(s.source_id)}')">这场挑完了,剩下 ${c("候选")} 条候选都不剪</button></div>`:""}</div>`}).join("")}
-function restOff(sid){modal("剩下的候选都不剪?","没勾的候选会记为「不剪(未选)」,AI 以后总结你的口味时能分清\"不要\"和\"还没看\"。在「不做了」里随时可以改回来。","都不剪",()=>act({动作:"其余不剪",source_id:sid},"已标记"))}
+    ${s.状态==="已废弃"?`<div class="next ai" style="margin:12px 0 0"><div class="lead">🗃 整场不剪</div><div class="dim">${esc(lastNote(s.备注))}</div><div class="btns" style="margin-top:8px">${restoreBtn("source",s)}</div></div>`:""}
+    <div class="btns" style="margin-top:10px">${c("候选")?`<button class="btn sm" onclick="restOff('${esc(s.source_id)}')">这场挑完了,剩下 ${c("候选")} 条候选都不剪</button>`:""}
+     ${["已复盘","已整理","需人工"].includes(s.状态)&&ks.every(k=>["候选","放弃"].includes(k.状态))?`<button class="btn sm bad" onclick="sourceOffBtn('${esc(s.source_id)}')">整场不剪</button>`:""}</div></div>`}).join("")}
+function restOff(sid){reasonModal("剩下的候选都不剪?","写一下为什么不要它们,AI 以后总结你的口味时能分清\"不要\"和\"还没看\"。在「不做了」里随时可以改回来。",
+  TAGS.pickOff,"都不剪",async(tg,memo)=>{if(await act({动作:"其余不剪",source_id:sid,标签:tg,批注:memo},"已标记"))closeDrawer()},true)}
 
 function data(){
   const tiers=["24h","72h","7d"],plats=[...new Set(S.发布.map(p=>p.平台))];
@@ -411,17 +426,19 @@ function platTable(ps,tier){
      <td>${m?`播放 ${fmt(m.播放)} · 完播 ${fmt(m.完播率,1)}<br>点赞 ${fmt(m.点赞)} · 涨粉 ${fmt(m.涨粉)}`:'<span class="dim">–</span>'}</td>
      <td>${p.上次核对?`<span style="font-size:12.5px">${esc(hm(p.上次核对时间))} ${esc(p.上次核对)}</span>`:'<span class="dim">还没核对过</span>'}</td></tr>`}).join("")}</table>`}
 
-function prefs(){const P=S.偏好||{};const g=P.关卡||{},tags=P.标签||{};
+function prefs(){const P=S.偏好||{};const g=P.关卡||{},tags=P.标签||{},good=P.优点||{};
   const rate=(a,b)=>b?Math.round(a*100/b)+"%":"–";
-  const gates=["挑选","看片","选封面","确认发布"];
+  const gates=["整场录像","挑选","看片","选封面","确认发布","中途不做","AI 故障"].filter(gt=>gt!=="AI 故障"||g[gt]);
   const topTags=gt=>Object.entries(tags[gt]||{}).sort((a,b)=>b[1]-a[1]).slice(0,6);
+  const topGood=gt=>Object.entries(good[gt]||{}).sort((a,b)=>b[1]-a[1]).slice(0,6);
   const hi=P.高优先级||{};
   return `<h2>我的偏好</h2><p class="sub">你在每个关卡上采纳了什么、否定了什么、写了什么备注,都会记下来。AI 下次挑片段、剪辑、写文案、做封面时会照着你最近的口味来;同一规律反复出现,才会提"标准修改提案",你同意后才改。</p>
   <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">${gates.map(gt=>{const x=g[gt]||{次数:0,采纳:0,否定:0};
-    return `<div class="card" style="margin:0"><h3>${{挑选:"👤 挑片段",看片:"👤 看成片",选封面:"👤 选封面",确认发布:"👤 确认发布"}[gt]}</h3>
-     <div class="dim">${x.次数} 次决定 · 采纳 ${x.采纳} · 否定 ${x.否定}</div>
-     <div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="dim" style="width:48px">采纳率</span><div class="bar" style="flex:1"><i style="width:${x.次数?x.采纳*100/x.次数:0}%"></i></div><b>${rate(x.采纳,x.次数)}</b></div>
-     ${topTags(gt).length?`<div class="dim" style="margin-top:8px">常见原因:</div><div class="tags">${topTags(gt).map(([t,n])=>`<span class="tag">${esc(t)} ×${n}</span>`).join("")}</div>`:'<div class="dim" style="margin-top:8px">还没有原因标签</div>'}</div>`}).join("")}</div>
+    return `<div class="card" style="margin:0"><h3>${{整场录像:"🎙 整场录像",挑选:"👤 挑片段",看片:"👤 看成片",选封面:"👤 选封面",确认发布:"👤 确认发布",中途不做:"🛑 中途不做",["AI 故障"]:"🤖 AI 故障(不算口味)"}[gt]}</h3>
+     <div class="dim">${x.次数} 次决定 · 采纳 ${x.采纳} · 否定 ${x.否定} · 写了批注 ${x.批注||0}</div>
+     ${["整场录像","中途不做","AI 故障"].includes(gt)?"":`<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><span class="dim" style="width:48px">采纳率</span><div class="bar" style="flex:1"><i style="width:${x.次数?x.采纳*100/x.次数:0}%"></i></div><b>${rate(x.采纳,x.次数)}</b></div>`}
+     ${topGood(gt).length?`<div class="dim" style="margin-top:8px">选中的好在:</div><div class="tags">${topGood(gt).map(([t,n])=>`<span class="tag" style="color:var(--ok)">${esc(t)} ×${n}</span>`).join("")}</div>`:""}
+     ${topTags(gt).length?`<div class="dim" style="margin-top:8px">不要的原因:</div><div class="tags">${topTags(gt).map(([t,n])=>`<span class="tag">${esc(t)} ×${n}</span>`).join("")}</div>`:'<div class="dim" style="margin-top:8px">还没有原因标签</div>'}</div>`}).join("")}</div>
   <div class="card" style="margin-top:16px"><h3>挑片段:你更常选哪类</h3>
    <div class="dim" style="margin-bottom:8px">AI 标"高优先级"的片段,你选中了 ${hi.y||0} / ${hi.n||0} 条(${rate(hi.y||0,hi.n||0)})——这个一致率高了,才适合打开「AI 代审·挑片段」。</div>
    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${Object.entries(P.挑片||{}).map(([dim,rs])=>`<div><b>${esc(dim)}</b>${rs.length?`<table><tr><th>分组</th><th>挑过</th><th>选中率</th></tr>${rs.map(r=>`<tr><td>${esc(r.分组)}</td><td>${r.条数}</td><td>${rate(r.选中,r.条数)}</td></tr>`).join("")}</table>`:'<div class="dim">还没挑过</div>'}</div>`).join("")}</div></div>
@@ -443,24 +460,63 @@ function renderDrawer(){
   if(!x){if(openKind==="source"){const s=S.素材.find(s=>s.source_id===openId);if(s){go("sources");}}closeDrawer();return}
   if(x.type==="source"){const s=x.s;
     $("#drawer").innerHTML=`<div class="dh"><div style="flex:1"><h2>🎙 ${esc(x.title)}</h2><div class="dim">${esc(s.source_id)} · <span class="pill ${x.state}">${esc(x.label)}</span></div></div><button class="btn" onclick="closeDrawer()">关闭</button></div>
-     ${x.state==="err"?`<div class="next err"><div class="lead">⚠️ 这场录像卡住了</div>${errBlock(x,false)}<div class="dim" style="margin-top:8px">处理好后点上面的按钮,AI 下一轮马上接着做(不用等冷却)。</div></div>`:`<div class="next ai"><div class="lead">${esc(nextText(x))}</div><div class="dim">整理 → 转写 → 写复盘 → 挑候选片段。挑出片段后,这里会变成一张张片段卡。</div></div>`}
+     ${x.state==="err"?`<div class="next err"><div class="lead">⚠️ 这场录像卡住了</div>${errBlock(x,false)}<div class="dim" style="margin-top:8px">处理好后点上面的按钮,AI 下一轮马上接着做(不用等冷却)。</div>${stopBar(x)}</div>`
+      :x.state==="me"?`<div class="next"><div class="lead">AI 复盘后觉得这场没有能剪的片段</div>
+        <div class="dim">${s.摘要?"AI 的判断:"+esc(s.摘要)+"<br>":""}先看一眼下面的复盘。同意就确认整场不剪(原因会记下来,以后同类录像 AI 会少走弯路);不同意就让 AI 重新复盘,可以在批注里告诉它该挑什么。</div>
+        <label class="f">为什么不剪?(整场不剪时,原因和批注至少写一个)</label>${tagRow("src-"+s.source_id,TAGS.sourceOff)}
+        <textarea id="snote" placeholder="例如:课前调试,正课没录上;或者(重新复盘时)第 40 分钟讲提示词那段其实能剪"></textarea>
+        <div class="btns" style="margin-top:10px"><button class="btn bad" onclick="sourceAct('整场不剪','${esc(s.source_id)}')">确认整场不剪</button><button class="btn" onclick="sourceAct('重新复盘','${esc(s.source_id)}')">让 AI 重新复盘</button></div></div>`
+      :x.state==="off"?`<div class="next ai"><div class="lead">🗃 整场不剪</div><div class="dim">${esc(lastNote(s.备注))}</div><div class="btns" style="margin-top:8px">${restoreBtn("source",s)}</div></div>`
+      :`<div class="next ai"><div class="lead">${esc(nextText(x))}</div><div class="dim">整理 → 转写 → 写复盘 → 挑候选片段。挑出片段后,这里会变成一张张片段卡。</div>${stopBar(x)}</div>`}
      <div class="btns">${s.文件.文档.map(p=>`<button class="btn sm" onclick="openDoc('${esc(p)}')">📄 ${esc(p.split("/").pop())}</button>`).join("")}${s.文件.视频[0]?`<button class="btn sm" onclick="reveal('${esc(s.文件.视频[0])}')">📂 原片位置</button>`:""}</div>
      ${s.备注?`<details open><summary>处理记录</summary><div class="md" style="margin-top:8px;max-height:300px">${esc(s.备注)}</div></details>`:""}`;return}
   const {k,ps}=x;const folder=k.本地文件夹||k.成片;
   $("#drawer").innerHTML=`<div class="dh"><div style="flex:1"><h2>${esc(k.标题)}</h2><div class="dim">${esc(k.clip_id)} · ${esc(COLS[CI[x.col]]?COLS[CI[x.col]][2]:"不做了")} · <span class="pill ${x.state}">${esc(x.label)}</span>${k.重剪次数>0?` <span class="pill re">🔁 第 ${k.重剪次数+1} 版</span>`:""}</div>
     ${ps.length?`<div class="plats" style="margin-top:6px">${ps.map(platBadge).join("")}</div>`:""}</div>
    ${folder?`<button class="btn" title="打开这条视频的文件夹" onclick="reveal('${esc(folder)}')">📂 文件夹</button>`:""}<button class="btn" onclick="closeDrawer()">关闭</button></div>
-   ${x.state==="err"?`<div class="next err"><div class="lead">⚠️ 卡住了,需要你看一下</div>${errBlock(x,false)}<div class="dim" style="margin-top:8px">处理好后点上面的按钮,AI 下一轮马上接着做(不用等冷却)。</div></div>`:""}
+   ${x.state==="err"?`<div class="next err"><div class="lead">⚠️ 卡住了,需要你看一下</div>${errBlock(x,false)}<div class="dim" style="margin-top:8px">处理好后点上面的按钮,AI 下一轮马上接着做(不用等冷却)。</div>${stopBar(x)}</div>`:""}
    ${nextBox(x)}
    ${ps.length&&!["pub","data"].includes(x.col)&&ps.some(p=>!["草稿","已废弃"].includes(p.状态))?`<details><summary>各平台状态</summary><div style="margin-top:8px">${platTable(ps,"72h")}</div></details>`:""}
    <details><summary>片段信息</summary><div style="margin-top:8px"><div class="dim">原片 ${esc(k.起始)}–${esc(k.结束)} · ${esc(k.选题类型||"")} / ${esc(k.钩子类型||"")} · 优先级 ${esc(k.优先级||"-")}</div>
     ${k.开头钩子?`<p>开头钩子:${esc(k.开头钩子)}</p>`:""}${k.概要?`<p>${esc(k.概要)}</p>`:""}${k.理由?`<p class="dim">为什么选它:${esc(k.理由)}</p>`:""}${k.剪辑要求?`<p>你的剪辑要求:${esc(k.剪辑要求)}</p>`:""}</div></details>
    ${k.备注?`<details><summary>处理记录</summary><div class="md" style="margin-top:8px;max-height:260px">${esc(k.备注)}</div></details>`:""}`;
-  const vid=$("#drawer video[data-s]");if(vid){const s=+vid.dataset.s,e=+vid.dataset.e;vid.addEventListener("loadedmetadata",()=>vid.currentTime=s);vid.addEventListener("timeupdate",()=>{if(e&&vid.currentTime>e)vid.pause()})}
+  const vid=$("#drawer video[data-s]");if(vid)clipPlayer(vid);
   bindDrop();
 }
-const TAGS={pickOff:["跑题","不好笑","太散","重复了","不想露脸","涉及他人","质量差"],review:["太长","钩子弱","节奏慢","字幕错","结尾突兀","画面问题","跑题"],
-  cover:["字太小","颜色不对","图形不贴题","太花","太素","不够醒目"]};
+/* 只播片段那一段:先等视频能跳转再跳到起点;播到终点停;点播放时不在区间里就回到起点 */
+function clipPlayer(v){const s=+v.dataset.s,e=+v.dataset.e,msg=$("#vmsg"),base=msg?msg.textContent:"";let ready=false;
+  const say=t=>{if(msg)msg.textContent=t||base};
+  const seek=()=>{if(Math.abs(v.currentTime-s)>1){say("正在跳到 "+clock(s)+" …");v.currentTime=s}else{ready=true;say()}};
+  v.addEventListener("loadedmetadata",()=>{if(s>v.duration+1){say(`⚠️ 片段起点 ${clock(s)} 超过了这个视频的长度(${clock(v.duration)}),可能对错了文件`);return}seek()});
+  v.addEventListener("seeked",()=>{if(!ready&&Math.abs(v.currentTime-s)<=1){ready=true;say()}});
+  v.addEventListener("play",()=>{if(v.currentTime<s-1||(e&&v.currentTime>=e-0.3))v.currentTime=s});
+  v.addEventListener("timeupdate",()=>{if(e&&v.currentTime>e)v.pause()});
+  v.addEventListener("error",()=>say("⚠️ 这段视频加载不了("+(v.error&&v.error.code===4?"格式浏览器播不了":"读取失败")+"),可以点「片段信息」里的来源文件在访达打开"))}
+const clock=t=>{t=Math.floor(t||0);return [Math.floor(t/3600),Math.floor(t%3600/60),t%60].map(x=>String(x).padStart(2,"0")).join(":")};
+const TAGS={pickOff:["跑题","话没说完","太散","重复了","没干货","不想露脸","涉及他人","质量差"],
+  pickGood:["钩子强","话题完整","干货多","有冲突","共鸣强","好笑","金句"],
+  review:["太长","钩子弱","节奏慢","字幕错","结尾突兀","画面问题","跑题"],reviewGood:["钩子强","节奏好","结尾完整","字幕干净","包装好看"],
+  cover:["字太小","颜色不对","图形不贴题","太花","太素","不够醒目"],coverGood:["醒目","贴题","配色好","字够大","有质感"],
+  sourceOff:["课前碎片","太短","正课没录上","重复场次","隐私/内部","不符合账号定位","画面没法竖屏","收音太差"],
+  stopFault:["卡住不动","做错了","反复失败","重复做了","文件丢了"],stopMine:["内容不行","时效过了","和别的重复","不想发了","不符合账号定位"],
+  pubOff:["时效过了","和别的重复","文案不行","封面不行","不适合这个平台","有风险"],pubGood:["标题好","封面好","文案到位"]};
+/* 要原因的确认框:标签和一句话至少一个(required 时) */
+function reasonModal(title,body,tags,okText,onOk,required){tagSel._m=[];
+  $("#mbox").innerHTML=`<h3>${esc(title)}</h3><div class="dim" style="font-size:14px;line-height:1.8">${body}</div>
+   <div id="mtags" style="margin-top:10px"></div><textarea id="mnote" placeholder="写一句为什么(可选)"></textarea>
+   <div class="btns"><button class="btn" onclick="closeModal()">取消</button><button class="btn bad" id="mok">${esc(okText)}</button></div>`;
+  const draw=()=>$("#mtags").innerHTML=`<div class="tags">${tags.map(t=>`<span class="tag ${tagSel._m.includes(t)?"on":""}" data-t="${esc(t)}">${esc(t)}</span>`).join("")}</div>`;
+  draw();$("#mtags").onclick=e=>{const t=e.target.dataset&&e.target.dataset.t;if(!t)return;const i=tagSel._m.indexOf(t);i<0?tagSel._m.push(t):tagSel._m.splice(i,1);draw()};
+  $("#modal").style.display="flex";
+  $("#mok").onclick=()=>{const memo=$("#mnote").value.trim(),tg=[...tagSel._m];if(required&&!memo&&!tg.length){toast("点个原因或写一句为什么",false);return}closeModal();onOk(tg,memo)}}
+async function sourceAct(kind,sid){const tags=tagSel["src-"+sid]||[],memo=(($("#snote")||{}).value||"").trim();
+  if(kind==="整场不剪"&&!tags.length&&!memo){toast("整场不剪要写原因:点个原因或写一句为什么",false);return}
+  const j=await post({动作:kind,id:sid,标签:kind==="重新复盘"?[]:tags,批注:memo});
+  if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
+  tagSel["src-"+sid]=[];closeDrawer();await load();flash(sid);
+  toast("✅ "+({整场不剪:"已确认整场不剪,原因记下了",重新复盘:"已送回 AI 重新复盘",整场改回:"已改回"})[kind])}
+function sourceOffBtn(sid){reasonModal("这场整场不剪?","剩下的候选会一起标成不剪,原因会记进你的偏好,以后同类录像 AI 会少挑或不挑。在「不做了」里随时可以改回来。",
+  TAGS.sourceOff,"整场不剪",(tg,memo)=>act({动作:"整场不剪",id:sid,标签:tg,批注:memo},"已确认整场不剪"),true)}
 function tagRow(key,list){const on=tagSel[key]||[];return `<div class="tags">${list.map(t=>`<span class="tag ${on.includes(t)?"on":""}" onclick="toggleTag('${key}','${t}')">${t}</span>`).join("")}</div>`}
 function toggleTag(key,t){const a=tagSel[key]=tagSel[key]||[];const i=a.indexOf(t);i<0?a.push(t):a.splice(i,1);
   document.querySelectorAll(`.tags`).forEach(()=>{});renderDrawerKeep()}
@@ -470,30 +526,40 @@ function renderDrawerKeep(){const keep={};document.querySelectorAll("#drawer tex
   document.querySelectorAll("#drawer video").forEach((v,i)=>{if(vt[i])v.addEventListener("loadedmetadata",()=>v.currentTime=vt[i],{once:true})})}
 const overlapBox=k=>(k.重叠||[]).length?`<div class="quote warn">⚠️ ${k.重叠.map(o=>`和 ${esc(o.片段)}《${esc(o.标题)}》(${esc(o.状态)})重叠 ${o.秒} 秒`).join("<br>")}<br><span class="dim">两条都发,内容可能重复。</span></div>`:"";
 function nextBox(x){const {k,ps}=x;const id=k.clip_id;
-  const ai=(t,more)=>`<div class="next ai"><div class="lead">🤖 ${esc(t)}</div><div class="dim">${esc(nextText(x))}</div>${more||""}</div>`;
-  if(x.state==="off")return `<div class="next ai"><div class="lead">🗃 ${esc(x.label)}</div><div class="btns">${k.状态==="放弃"?`<button class="btn sm" onclick="act({动作:'切片状态',id:'${id}',状态:'候选'},'已改回候选')">改回候选,重新挑</button>`:ps.filter(p=>p.状态==="已废弃").map(p=>`<button class="btn sm" onclick="act({动作:'发布状态',id:'${esc(p.publish_id)}',状态:'草稿'},'已改回草稿')">${esc(p.平台)} 改回草稿</button>`).join("")}</div></div>`;
+  const ai=(t,more)=>`<div class="next ai"><div class="lead">🤖 ${esc(t)}</div><div class="dim">${esc(nextText(x))}</div>${more||""}${x.state==="err"?"":stopBar(x)}</div>`;
+  if(x.state==="off")return `<div class="next ai"><div class="lead">🗃 ${esc(x.label)}</div><div class="btns">${k.状态==="放弃"?restoreBtn("clip",k):ps.filter(p=>p.状态==="已废弃").map(p=>`<button class="btn sm" onclick="act({动作:'发布状态',id:'${esc(p.publish_id)}',状态:'草稿'},'已改回草稿')">${esc(p.平台)} 改回草稿</button>`).join("")}</div></div>`;
   if(gateOn(x.col))return ai(`AI 代审中:${GATE[x.col]}`);
   switch(x.col){
   case "pick":return `<div class="next"><div class="lead">要不要把这段剪成短视频?</div>
-    ${k.预览.文件?`<video controls preload="metadata" data-s="${k.预览.起||0}" data-e="${k.预览.止||0}" src="${file(k.预览.文件)}"></video><div class="dim">只播这一段(${esc(k.起始)}–${esc(k.结束)}),到结尾自动停。</div>`:'<div class="dim">找不到原片,没法预览。</div>'}
+    ${k.预览.文件?`<video controls preload="metadata" data-s="${k.预览.起||0}" data-e="${k.预览.止||0}" src="${file(k.预览.文件)}#t=${k.预览.起||0},${k.预览.止||""}"></video><div class="dim" id="vmsg">只播这一段(${esc(k.起始)}–${esc(k.结束)}),到结尾自动停。来源:${esc(k.预览.文件.split("/").pop())}</div>`
+      :`<div class="quote warn">没法预览:${esc(k.预览.错误||"找不到原片")}</div>`}
     ${overlapBox(k)}
-    <label class="f">给 AI 的剪辑要求(可不填)</label><textarea id="req" placeholder="例如:开头从「店员还得帮我答」那句开始;不要提价格;剪到 60 秒左右">${esc(k.剪辑要求||"")}</textarea>
-    <div class="btns" style="margin-top:10px"><button class="btn pri" onclick="pickOne('${id}','待剪')">✂️ 剪这段</button></div>
-    <label class="f">不剪的话,原因是?(可选,帮 AI 学你的口味)</label>${tagRow("off-"+id,TAGS.pickOff)}
-    <div class="btns"><button class="btn" onclick="pickOne('${id}','放弃')">不剪</button>
-     ${S.切片.filter(c=>c.source_id===k.source_id&&c.状态==="候选").length>1?`<a class="dim" style="margin-left:auto" onclick="restOff('${esc(k.source_id)}')">这场挑完了,剩下的都不剪</a>`:""}</div></div>`;
+    ${judge("good","要剪","标签和批注都可不填,直接点「剪这段」也行",
+      `<label class="f">好在哪?(教 AI 以后多挑这类)</label>${tagRow("good-"+id,TAGS.pickGood)}
+      ${noteBox("gnote","批注:这段好在哪","例如:这段把「先写标准再让 AI 干活」讲透了")}
+      <label class="f">给 AI 的剪辑要求(只管这一条怎么剪)</label><textarea id="req" placeholder="例如:开头从「店员还得帮我答」那句开始;不要提价格">${esc(k.剪辑要求||"")}</textarea>`,
+      `<button class="btn pri" onclick="pickOne('${id}','待剪')">✂️ 剪这段</button>`)}
+    ${judge("bad","不剪","点个原因或写一句,AI 才学得到你不要什么",
+      `<label class="f">不剪的原因</label>${tagRow("off-"+id,TAGS.pickOff)}
+      ${noteBox("bnote","批注:为什么不要","例如:后半段跑题去聊午饭了")}`,
+      `<button class="btn bad" onclick="pickOne('${id}','放弃')">不剪这段</button>
+      ${S.切片.filter(c=>c.source_id===k.source_id&&c.状态==="候选").length>1?`<a class="dim" style="margin-left:auto" onclick="restOff('${esc(k.source_id)}')">这场挑完了,剩下的都不剪</a>`:""}`)}</div>`;
   case "cut":return ai(k.状态==="剪辑中"?"AI 剪辑中":k.重剪次数>0?`排队重剪第 ${k.重剪次数+1} 版`:"排队等 AI 剪",
      (k.重剪次数>0&&k.打回原因?`<div class="quote">🔁 你上次的意见:${esc(k.打回原因)}</div>`:"")+(k.剪辑要求?`<div class="quote req">你的剪辑要求:${esc(k.剪辑要求)}</div>`:"")+overlapBox(k)+
-     `<div class="dim" style="margin-top:6px">剪成 ${esc((S.配置.成片时长||[60,90]).join("–"))} 秒竖屏(标题栏、金句卡、字幕)。做完会出现在「看成片」等你。</div>`);
+     `<div class="dim" style="margin-top:6px">剪成 ${esc((S.配置.成片时长||[60,180]).join("–"))} 秒竖屏(标题栏、金句卡、字幕)。做完会出现在「看成片」等你。</div>`);
   case "review":return `<div class="next"><div class="lead">看一下成片,能发吗?${k.重剪次数>0?` <span class="pill re">第 ${k.重剪次数+1} 版</span>`:""}</div>
     ${k.重剪次数>0&&k.打回原因?`<div class="quote">🔁 上一版你的意见:${esc(k.打回原因)}</div>`:""}${k.剪辑要求?`<div class="quote req">你的剪辑要求:${esc(k.剪辑要求)}</div>`:""}${overlapBox(k)}
     ${k.成片?`<div class="v916"><video id="rv" controls preload="metadata" src="${file(k.成片)}"></video></div>`:'<div class="dim">找不到成片文件</div>'}
     <div class="dim" style="margin-top:6px">AI 的说明:${esc(lastNote(k.备注))}</div>
-    <div class="btns" style="margin-top:12px"><button class="btn pri" onclick="review('${id}','通过')">✅ 通过</button></div>
-    <label class="f">不满意?点原因、写下哪里不对,AI 会重剪(已重剪 ${k.重剪次数||0} 次,满 ${S.配置.重剪上限||3} 次转人工)</label>
-    ${tagRow("rv-"+id,TAGS.review)}
-    <textarea id="why" placeholder="例如:00:23 字幕错字;开头应该直接从「答十几道题」那句开始"></textarea>
-    <div class="btns" style="margin-top:8px"><button class="btn sm" onclick="stamp()">⏱ 插入当前播放时间</button><button class="btn bad" onclick="review('${id}','打回')">打回重剪</button></div></div>`;
+    ${judge("good","能发","标签和批注都可不填,直接点「通过」也行",
+      `<label class="f">好在哪?</label>${tagRow("rvg-"+id,TAGS.reviewGood)}
+      ${noteBox("gnote","批注:这版好在哪","例如:节奏刚好,金句卡位置很舒服")}`,
+      `<button class="btn pri" onclick="review('${id}','通过')">✅ 通过</button>`)}
+    ${judge("bad","有问题",`已重剪 ${k.重剪次数||0} 次,满 ${S.配置.重剪上限||3} 次转人工`,
+      `<label class="f">哪里不满意</label>${tagRow("rv-"+id,TAGS.review)}
+      ${noteBox("why","批注:哪里不对、怎么改","例如:00:23 字幕错字;开头应该直接从「答十几道题」那句开始")}`,
+      `<button class="btn bad" onclick="review('${id}','打回')">🔁 打回重剪</button><button class="btn" onclick="dropCut('${id}')">🗑 这条不要了</button>
+      <button class="btn sm" style="margin-left:auto" onclick="stamp()">⏱ 插入当前播放时间</button>`)}</div>`;
   case "copy":{const plats=S.配置.发布平台||[];const have=ps.map(p=>p.平台);
     return ai("AI 写标题文案中",`<div class="dim" style="margin-top:6px">按平台分别写:${plats.map(p=>have.includes(p)?`${esc(p)} ✅`:`${esc(p)} …`).join(" · ")}</div>`)}
   case "cover":{const need=activePubs(ps).some(p=>p.状态==="草稿"&&p.封面竖文件&&!p.封面横文件);
@@ -503,24 +569,39 @@ function nextBox(x){const {k,ps}=x;const id=k.clip_id;
      ((k.封面候选||[]).length&&!need?`<div class="dim" style="margin-top:8px">已经出来的:</div><div class="covers">${k.封面候选.map(c=>`<div class="cov small"><img src="${file(c)}"></div>`).join("")}</div>`:"")+
      (k.封面要求?`<div class="quote req">你的要求:\n${esc(k.封面要求.replace(/^# .*\n+/,""))}</div>`:""))}
   case "coverpick":{const pub=activePubs(ps).find(p=>p.状态==="草稿"&&!p.封面竖文件)||ps[0];
-    return `<div class="next"><div class="lead">选一张你喜欢的封面${k.封面重做?` <span class="pill re">第 ${k.封面重做+1} 轮</span>`:""}</div><div class="dim" style="margin-bottom:10px">点图片选中,再点「用这张」;所有平台共用这张,AI 会按它再出横版。都不喜欢就写要求或传一张参考图,点「重做」。</div>
+    const tpl=(k.封面候选||[]).some(c=>c.split("/").pop().includes("模板"))||/模板后备/.test(k.备注||"");
+    const tplWhy=(k.备注||"").split("\n").filter(l=>l.includes("模板后备")).pop()||"";
+    return `<div class="next"><div class="lead">选一张你喜欢的封面${k.封面重做?` <span class="pill re">第 ${k.封面重做+1} 轮</span>`:""}</div>
+    ${tpl?`<div class="quote warn">⚠️ 这次的候选是模板拼的,不是 AI 生图。${esc(tplWhy.replace(/^\[.*?\]\s*/,""))}<br><span class="dim">修好生图后在「不好的」里写一句"用 AI 生图重做",点「按我的要求重做」。</span></div>`:""}
+    <div class="dim" style="margin-bottom:10px">点图片选中,再点「用这张」;所有平台共用这张,AI 会按它再出横版。都不喜欢就在下面「不好的」里写要求或传参考图,点「重做」。</div>
     <div class="covers">${k.封面候选.map(c=>`<div class="cov ${coverSel[id]===c?"sel":""}" onclick="coverSel['${id}']=this.dataset.c;renderDrawerKeep()" data-c="${esc(c)}"><img src="${file(c)}"><div class="dim">${esc(c.split("/").pop().replace(/\.\w+$/,"").replace(/^[a-z]_/,""))}</div></div>`).join("")}</div>
     ${k.封面要求?`<details><summary>你之前写的要求</summary><div class="quote req">${esc(k.封面要求.replace(/^# .*\n+/,""))}</div></details>`:""}
-    <label class="f">备注(可选):选了一张时,出横版照这个微调;都不满意时,按这个重做</label>
-    ${tagRow("cv-"+id,TAGS.cover)}
-    <textarea id="cnote" placeholder="例如:字再大一点;图形换成手机;就这张但换成蓝色"></textarea>
+    ${judge("good","用选中的这张","先在上面点一张图;标签和批注都可不填",
+      `<label class="f">好在哪?</label>${tagRow("cvg-"+id,TAGS.coverGood)}
+      ${noteBox("gnote","批注:好在哪、出横版时怎么微调","例如:就这张,字再大一点")}`,
+      `<button class="btn pri" ${coverSel[id]?"":"disabled"} onclick="pickCover('${id}','${esc(pub.publish_id)}')">用这张</button>`)}
+    <div class="judge bad"><div class="jh">👎 不好的 · 都不满意<small>点原因、写要求或传参考图,至少一样</small></div>
+    <label class="f">哪里不满意</label>${tagRow("cv-"+id,TAGS.cover)}
+    ${noteBox("cnote","批注:按什么要求重做","例如:图形换成手机;换成蓝色;用 AI 生图重做")}
     <label class="f">参考图(可选):拖一张喜欢的封面或截图进来,AI 按它的风格做</label>
     <div class="drop" id="drop" onclick="$('#reffile').click()">📎 拖图片到这里,或点这里选文件<input type="file" id="reffile" accept="image/png,image/jpeg,image/webp" style="display:none" onchange="uploadRef('${id}',this.files[0])"></div>
     <label style="display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--dim);margin-top:6px"><input type="checkbox" id="refglobal"> 也放进全局「参考/封面」,以后的封面都学这个风格</label>
     ${(k.封面参考||[]).length?`<div class="covers" style="margin-top:8px">${k.封面参考.map(c=>`<div class="cov small"><img src="${file(c)}"><div class="dim">参考</div></div>`).join("")}</div>`:""}
-    <div class="btns" style="margin-top:14px"><button class="btn pri" ${coverSel[id]?"":"disabled"} onclick="pickCover('${id}','${esc(pub.publish_id)}')">用这张</button><button class="btn" onclick="redoCover('${id}')">都不满意,按我的要求重做</button></div></div>`}
+    <div class="btns" style="margin-top:10px"><button class="btn bad" onclick="redoCover('${id}')">🔁 按我的要求重做</button></div></div></div>`}
   case "auth":{const ready=activePubs(ps).filter(p=>p.状态==="草稿"&&p.封面竖文件&&p.封面横文件);const p0=ready[0]||ps[0];
     ready.forEach(p=>{if(pubSel[p.publish_id]===undefined)pubSel[p.publish_id]=true});
     return `<div class="next"><div class="lead">确认各平台的文案和封面,没问题就授权定时发布</div>
     <label class="f">封面(各平台共用)</label><div class="covers">${p0.封面竖文件?`<div class="cov"><img src="${file(p0.封面竖文件)}"><div class="dim">竖版 3:4</div></div>`:""}${p0.封面横文件?`<div class="cov"><img src="${file(p0.封面横文件)}"><div class="dim">横版</div></div>`:""}</div>
     ${ready.map(p=>`<div class="plat-sec"><h4><input type="checkbox" ${pubSel[p.publish_id]?"checked":""} onchange="pubSel['${esc(p.publish_id)}']=this.checked">${esc(p.平台)}<span class="dim" style="font-weight:400;font-size:12px">勾上 = 发这个平台</span></h4>${copyForm(p)}</div>`).join("")}
     ${k.成片?`<details><summary>再看一眼成片</summary><div class="v916" style="margin-top:8px"><video controls preload="none" src="${file(k.成片)}"></video></div></details>`:""}
-    <div class="btns" style="margin-top:14px"><button class="btn pri" onclick="authorize('${id}')">🚀 确认发布勾选的平台(定时)</button><button class="btn bad" onclick="discard('${id}')">这条都不发了</button></div></div>`}
+    ${judge("good","发布","标签和批注都可不填,直接点确认也行",
+      `<label class="f">好在哪?</label>${tagRow("pg-"+id,TAGS.pubGood)}
+      ${noteBox("gnote","批注","例如:这版标题比推荐的更口语,以后照这个方向")}`,
+      `<button class="btn pri" onclick="authorize('${id}')">🚀 确认发布勾选的平台(定时)</button>`)}
+    ${judge("bad","不发","点个原因或写一句;视频文件都会保留",
+      `<label class="f">不发的原因</label>${tagRow("pgoff-"+id,TAGS.pubOff)}
+      ${noteBox("bnote","批注:为什么不发","例如:这条和上周那条重复了")}`,
+      `<button class="btn bad" onclick="discard('${id}')">🗑 这条都不发了</button>`)}</div>`}
   case "pub":case "data":{const sched=activePubs(ps).filter(p=>p.状态==="已定时").map(p=>p.发布时间).sort();
     const queued=activePubs(ps).filter(p=>p.状态==="待发布");
     return `<div class="next ai"><div class="lead">${x.col==="data"?"✅ 已发布,AI 定时看数据":queued.length?"⏳ 已授权,AI 在平台上设定时":"⏰ 已定时,"+hm(sched[0])+" 自动发布"}</div>
@@ -529,6 +610,30 @@ function nextBox(x){const {k,ps}=x;const id=k.clip_id;
      ${platTable(ps.filter(p=>p.状态!=="草稿"),dataTier)}
      ${queued.length?`<div class="btns" style="margin-top:10px">${queued.map(p=>`<button class="btn sm" onclick="act({动作:'发布状态',id:'${esc(p.publish_id)}',状态:'草稿'},'已撤回授权')">撤回 ${esc(p.平台)} 的授权</button>`).join("")}</div>`:""}</div>`}
   default:return `<div class="next ai"><div class="lead">${esc(x.label)}</div></div>`}}
+const judge=(kind,head,hint,body,btns)=>`<div class="judge ${kind}"><div class="jh">${kind==="good"?"👍 好的":"👎 不好的"} · ${head}<small>${hint}</small></div>${body}<div class="btns" style="margin-top:10px">${btns}</div></div>`;
+const noteBox=(id,label,ph)=>`<label class="f">${label}</label><textarea id="${id}" placeholder="${ph}"></textarea>`;
+/* AI 环节手动关掉:AI 正在做的不能关;原因分「AI 出问题」(不算口味)和「我不想要了」(算口味) */
+const STEP_NAME={待整理:"排队整理",已整理:"排队转写复盘",已复盘:"复盘完、等挑片段",候选:"候选,等你挑",待剪:"排队剪辑",已剪辑:"看成片",已通过:"写文案、做封面"};
+function stopBar(x){const src=x.type==="source",o=src?x.s:x.k;if(!o)return "";
+  if(src?!["待整理","已整理","需人工"].includes(o.状态):!o.可关)return "";
+  const id=src?o.source_id:o.clip_id,busy=(S.AI在做||[]).some(i=>x.ids.includes(i));
+  return `<div class="btns" style="margin-top:10px">
+   ${o.卡住&&!busy?`<button class="btn sm pri" onclick="retryNow(${esc(JSON.stringify(x.ids))})">现在重试</button>`:""}
+   ${busy?`<button class="btn sm" disabled>🛑 不做了</button><span class="dim" style="font-size:12px">AI 正在做这一条,做完或出错后才能关</span>`
+     :`<button class="btn sm bad" onclick="stopModal('${src?"source":"clip"}','${esc(id)}')">🛑 不做了…</button><span class="dim" style="font-size:12px">AI 出问题或你不想要了,都能在这里关掉,以后可以改回来</span>`}</div>`}
+function stopModal(kind,id){const tg=(box,list)=>`<div class="tags" id="${box}">${list.map(t=>`<span class="tag" data-t="${esc(t)}" onclick="this.classList.toggle('on')">${esc(t)}</span>`).join("")}</div>`;
+  $("#mbox").innerHTML=`<h3>这条不做了?</h3><div class="dim">选一边说清楚原因,点个标签或写一句都行。关掉后放进「不做了」,随时可以改回原来那一步。</div>
+   <div class="judge bad"><div class="jh">🤖 AI 出问题<small>只记进「AI 故障」,不算你的口味</small></div>${tg("stf",TAGS.stopFault)}
+    <textarea id="stfn" placeholder="例如:剪了 3 次都失败;一直卡在转写"></textarea><div class="btns" style="margin-top:8px"><button class="btn bad" onclick="stopGo('${kind}','${esc(id)}','AI 出问题')">AI 出问题,关掉</button></div></div>
+   <div class="judge"><div class="jh">🙅 我不想要了<small>记进你的偏好,AI 以后少做这类</small></div>${tg("stm",TAGS.stopMine)}
+    <textarea id="stmn" placeholder="例如:这个话题上周已经发过了"></textarea><div class="btns" style="margin-top:8px"><button class="btn bad" onclick="stopGo('${kind}','${esc(id)}','不想要了')">不想要了,关掉</button></div></div>
+   <div class="btns"><button class="btn" onclick="closeModal()">取消</button></div>`;
+  $("#modal").style.display="flex"}
+async function stopGo(kind,id,cat){const b=cat==="AI 出问题"?"stf":"stm";const tags=[...document.querySelectorAll(`#${b} .tag.on`)].map(e=>e.dataset.t),memo=$(`#${b}n`).value.trim();
+  if(!tags.length&&!memo){toast("点个原因或写一句为什么",false);$(`#${b}n`).focus();return}
+  const j=await post({动作:"不做了",对象:kind,id,类别:cat,标签:tags,批注:memo});if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
+  closeModal();closeDrawer();await load();toast("✅ 已关掉,放进「不做了」"+(cat==="AI 出问题"?",记进 AI 故障":",原因记进你的偏好"))}
+const restoreBtn=(kind,o)=>`<button class="btn sm" onclick="act({动作:'改回',对象:'${kind}',id:'${esc(o.source_id&&kind==="source"?o.source_id:o.clip_id)}'},'已改回')">改回「${esc(STEP_NAME[o.改回到]||o.改回到||"原来那一步")}」</button>`;
 const lastNote=n=>{const ls=(n||"").split("\n").filter(l=>l.trim());return ls.length?ls[ls.length-1]:"(没有说明)"};
 function copyForm(p){const id=p.publish_id;const titles=p.候选标题列表.map(t=>String(t).split("|"));
   return `<label class="f">标题 <span id="dirty-${esc(id)}" style="color:var(--gold);display:${dirty[id]?"inline":"none"}">· 未保存</span></label>
@@ -545,16 +650,22 @@ function stamp(){const v=$("#rv"),t=$("#why");if(!v)return;const s=Math.floor(v.
 async function afterGate(id,col,msg){await load();const nx=items().find(i=>i.col===col&&i.state==="me"&&i.id!==id);
   if(nx){toast("✅ "+msg+"\n已切到下一条:"+nx.title);openId=nx.id;openKind=nx.type;renderDrawer()}
   else{dirty={};closeDrawer();if(page!=="board")go("board");flash(id);toast("✅ "+msg)}}
-async function pickOne(id,st){const req=($("#req")||{}).value||"";const tags=st==="放弃"?(tagSel["off-"+id]||[]):[];
-  const j=await post({动作:"挑片段",状态:st,items:[{id,剪辑要求:st==="待剪"?req:""}],标签:tags});
+const noteOf=sel=>(($(sel)||{}).value||"").trim();
+async function pickOne(id,st){const req=($("#req")||{}).value||"",off=st==="放弃";const tags=tagSel[(off?"off-":"good-")+id]||[];
+  const j=await post({动作:"挑片段",状态:st,items:[{id,剪辑要求:off?"":req}],标签:tags,批注:noteOf(off?"#bnote":"#gnote")});
   if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
   afterGate(id,"pick",st==="待剪"?"已交给 AI 剪"+(req.trim()?",带上了你的要求":""):"已标记不剪")}
-async function review(id,res){const r=($("#why")||{}).value.trim();const tags=tagSel["rv-"+id]||[];
+async function dropCut(id){const r=($("#why")||{}).value.trim(),tags=tagSel["rv-"+id]||[];
+  if(!r&&!tags.length){toast("不要这条的话,点个不满意的地方或在批注里写为什么",false);$("#why").focus();return}
+  modal("这条成片不要了?","不再重剪,也不会发。视频文件保留,在「不做了」里可以改回候选。","不要了",async()=>{
+    const j=await post({动作:"成片不要了",id,标签:tags,批注:r});if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
+    afterGate(id,"review","已标记不要,原因记下了")},true)}
+async function review(id,res){const r=noteOf(res==="通过"?"#gnote":"#why");const tags=tagSel[(res==="通过"?"rvg-":"rv-")+id]||[];
   if(res==="打回"&&!r&&!tags.length){toast("打回要点个原因或写清楚哪里不对",false);$("#why").focus();return}
   const j=await post({动作:"看片",id,结论:res,原因:r,标签:tags});if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
   afterGate(id,"review",res==="通过"?"通过了,AI 接着写文案、做封面":"已送回剪辑,AI 会按你的意见出下一版")}
-async function pickCover(id,pid){const note=($("#cnote")||{}).value||"";
-  const j=await post({动作:"选封面",id:pid,文件:coverSel[id],备注:note,标签:tagSel["cv-"+id]||[]});if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
+async function pickCover(id,pid){const note=noteOf("#gnote");
+  const j=await post({动作:"选封面",id:pid,文件:coverSel[id],备注:note,标签:tagSel["cvg-"+id]||[]});if(!j.成功){toast("❌ "+(j.输出||j.错误||"失败"),false);return}
   afterGate(id,"coverpick","已选好,AI 会出横版"+(note.trim()?"并照你的备注微调":""))}
 async function redoCover(id){const note=($("#cnote")||{}).value||"";const tags=tagSel["cv-"+id]||[];
   const k=S.切片.find(c=>c.clip_id===id);if(!note.trim()&&!tags.length&&!(k.封面参考||[]).length){toast("写一下想怎么改、点个原因,或先传一张参考图",false);return}
@@ -569,10 +680,14 @@ function authorize(id){const k=S.切片.find(c=>c.clip_id===id);const ready=acti
   const sel=ready.filter(p=>pubSel[p.publish_id]);if(!sel.length){toast("至少勾一个平台",false);return}
   if(sel.some(p=>dirty[p.publish_id])){toast("有平台的文案改了还没保存,先点「保存修改」",false);return}
   modal("确认发布这条视频?",`${sel.map(p=>`<b style="color:var(--text)">${esc(p.平台)}</b>:${esc(p.标题)}`).join("<br>")}${ready.length>sel.length?`<br><span class="dim">没勾的平台(${ready.filter(p=>!pubSel[p.publish_id]).map(p=>esc(p.平台)).join("、")})这次不发,还留在草稿。</span>`:""}<br><br>AI 会排到最近空着的发布时间(${esc(((S.配置.发布排期||{}).时间点||[]).join("、"))}),在平台上设成<b style="color:var(--gold)">定时发布</b>,不会立即发出。定时前你还可以在这里撤回。`,"确认发布",async()=>{
-    let ok=true;for(const p of sel){const j=await post({动作:"发布状态",id:p.publish_id,状态:"待发布"});ok&=!!j.成功;if(!j.成功)toast("❌ "+p.平台+":"+(j.输出||j.错误),false)}
+    const memo=noteOf("#gnote"),tg=tagSel["pg-"+id]||[];
+    let ok=true;for(const p of sel){const j=await post({动作:"发布状态",id:p.publish_id,状态:"待发布",标签:tg,批注:memo});ok&=!!j.成功;if(!j.成功)toast("❌ "+p.平台+":"+(j.输出||j.错误),false)}
     if(ok)afterGate(id,"auth",`已授权 ${sel.length} 个平台,AI 会去设定时发布`);else load()})}
-function discard(id){const ready=activePubs(pubsOf(id)).filter(p=>p.状态==="草稿");
-  modal("这条都不发了?","视频文件都会保留,以后想发可以在「不做了」里改回来。","不发了",async()=>{for(const p of ready)await post({动作:"发布状态",id:p.publish_id,状态:"已废弃"});afterGate(id,"auth","已标记不发")},true)}
+function discard(id){const ready=activePubs(pubsOf(id)).filter(p=>p.状态==="草稿");const tg=tagSel["pgoff-"+id]||[],memo=noteOf("#bnote");
+  if(!tg.length&&!memo){toast("不发的话,在「不好的」里点个原因或写一句为什么",false);$("#bnote").focus();return}
+  modal("这条都不发了?","视频文件都会保留,以后想发可以在「不做了」里改回来。原因会记进你的偏好。","不发了",async()=>{
+    for(const p of ready){const j=await post({动作:"发布状态",id:p.publish_id,状态:"已废弃",标签:tg,批注:memo});if(!j.成功){toast("❌ "+p.平台+":"+(j.输出||j.错误),false);return load()}}
+    afterGate(id,"auth","已标记不发,原因记下了")},true)}
 addEventListener("keydown",e=>{if(e.key==="Escape"){if($("#modal").style.display==="flex")closeModal();else if($("#drawer").classList.contains("open"))closeDrawer()}});
 addEventListener("hashchange",()=>{page=hashPage();render()});
 /* 只在你没在操作时悄悄刷新:抽屉/弹窗打开、勾选中、页面在后台时都不刷新 */
