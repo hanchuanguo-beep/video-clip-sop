@@ -36,7 +36,9 @@ ORDER = ["0-整理", "1-复盘选片", "代审-挑选", "2-剪辑", "代审-看�
 CLEAR = ROOT / "data" / ".watch_clear.json"
 COOL = 3600
 MAX_CHAIN = 8
-STUCK_WORDS = ("需要权限", "需要批准", "等待批准", "权限被拒", "permission", "requires approval", "not allowed")
+# 注意:Cursor agent 日志常带 permissionMode,不能用裸 "permission" 去匹配,否则会误判成卡权限
+STUCK_WORDS = ("需要权限", "需要批准", "等待批准", "权限被拒", "permission prompt",
+               "requires approval", "not allowed", "permission denied", "位置权限")
 
 
 def stamp():

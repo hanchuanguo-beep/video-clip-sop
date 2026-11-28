@@ -638,6 +638,7 @@ def cmd_add_clips(a):
     c = conn()
     src = row(c, "source", data["source_id"])
     day = src["日期"].replace("-", "")
+    sid_tail = src["source_id"].split("-", 1)[1]  # 20261126 或 20261126-2
     start = c.execute("select count(*) from clips where source_id=?", (src["source_id"],)).fetchone()[0]
     fields = [k for k in CLIP_FIELDS if k in cols(c, "clips")]
     tdir = ROOT / "工作区" / src["source_id"] / "转录文件"
@@ -656,7 +657,7 @@ def cmd_add_clips(a):
         cid = f"{src['source_id']}-{i:02d}"            # 同一天有第 2 场(素材 ID 带 -2)时,片段编号也带上,不会撞号
         c.execute("insert into clips (clip_id,来源,source_id,原编号,状态,重剪次数,创建时间,更新时间," +
                   ",".join(fields) + ") values (" + ",".join("?" * (8 + len(fields))) + ")",
-                  (cid, src["来源"], src["source_id"], f"{day}-{i:02d}", "候选", 0, now(), now(),
+                  (cid, src["来源"], src["source_id"], f"{sid_tail}-{i:02d}", "候选", 0, now(), now(),
                    *[it.get(k) for k in fields]))
         log(c, "clip", cid, "新建", None, "候选", "AI")
         made.append(cid)
@@ -713,35 +714,51 @@ def cmd_add_metrics(a):
 
 
 def cmd_plan_slots(a):
+    """按配置.发布排期给待发布排定时:每天最多 N 条(默认=时间点个数),占满则顺延下一天。"""
     c = conn()
-    s = CFG.get("发布排期", {"时间点": ["10:00", "12:00"], "最少提前小时": 2, "最多天数": 14})
+    s = CFG.get("发布排期", {"时间点": ["10:00", "12:00"], "每天最多条数": 2, "最少提前小时": 2, "最多天数": 14})
+    points = s.get("时间点") or ["10:00", "12:00"]
+    day_cap = int(s.get("每天最多条数") or len(points))
     t = datetime.now(TZ)
     earliest, latest = t + timedelta(hours=s["最少提前小时"]), t + timedelta(days=s["最多天数"])
-    taken = {}
+    taken = {}       # 平台 -> set("YYYY-MM-DD HH:MM")
+    day_count = {}   # 平台 -> {"YYYY-MM-DD": n}
+
+    def mark(plat, pt):
+        k = pt.strftime("%Y-%m-%d %H:%M")
+        d = pt.strftime("%Y-%m-%d")
+        taken.setdefault(plat, set()).add(k)
+        day_count.setdefault(plat, {})
+        day_count[plat][d] = day_count[plat].get(d, 0) + 1
+
     for r in c.execute("select 平台,发布时间 from publishes where 状态 in ('已定时','已发布') and 发布时间 is not null"):
         pt = parse_t(r[1])
         if pt:
-            taken.setdefault(r[0], set()).add(pt.strftime("%Y-%m-%d %H:%M"))
+            mark(r[0], pt)
     for r in c.execute("select publish_id,平台,发布时间 from publishes where 状态='待发布' order by 更新时间,publish_id"):
         pt = parse_t(r["发布时间"])
         if pt and earliest <= pt <= latest:
             print(f"SLOT {r['publish_id']} {pt.strftime('%Y-%m-%d %H:%M')} 已填(用户手填,原样尊重)")
-            taken.setdefault(r["平台"], set()).add(pt.strftime("%Y-%m-%d %H:%M"))
+            mark(r["平台"], pt)
             continue
         got = None
         for day in range(s["最多天数"] + 1):
-            for hm in s["时间点"]:
+            day_dt = t + timedelta(days=day)
+            dkey = day_dt.strftime("%Y-%m-%d")
+            if day_count.get(r["平台"], {}).get(dkey, 0) >= day_cap:
+                continue  # 当天已满 → 顺延下一天
+            for hm in points:
                 h, m = map(int, hm.split(":"))
-                cand = (t + timedelta(days=day)).replace(hour=h, minute=m, second=0, microsecond=0)
+                cand = day_dt.replace(hour=h, minute=m, second=0, microsecond=0)
                 k = cand.strftime("%Y-%m-%d %H:%M")
                 if earliest <= cand <= latest and k not in taken.get(r["平台"], set()):
-                    got = k
+                    got = cand
                     break
             if got:
                 break
         if got:
-            taken.setdefault(r["平台"], set()).add(got)
-            print(f"SLOT {r['publish_id']} {got} 排定")
+            mark(r["平台"], got)
+            print(f"SLOT {r['publish_id']} {got.strftime('%Y-%m-%d %H:%M')} 排定")
         else:
             print(f"FULL {r['publish_id']} {s['最多天数']} 天内没有空位,应标需人工")
 

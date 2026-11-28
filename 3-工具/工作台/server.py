@@ -4,18 +4,20 @@
 用法(在项目根目录):
   python3 3-工具/工作台/server.py            启动并自动打开浏览器(端口取 配置.工作台端口,默认 8765)
   python3 3-工具/工作台/server.py --port 9000 --no-open
+  python3 3-工具/工作台/server.py --bind 0.0.0.0 --no-open  # 局域网(必须先设密码)
 
 同一台电脑上有两份项目时(比如一份开发、一份正式),在其中一份的 配置.json 里改 "工作台端口",
 并写一句 "环境提醒"(例如"开发环境"):工作台顶部会一直显示这句红字,标题也会带上它,免得点错。
 配置.json 不进 GitHub,这两项只影响本机这一份。
 
 安全:
-  - 只监听本机 127.0.0.1,别的电脑访问不到。
+  - 默认只监听本机 127.0.0.1。配置「工作台局域网」为 true 或传 --bind 0.0.0.0 时对局域网开放。
+  - 局域网模式必须有 HTTP Basic 密码(钥匙串 video-clip-sop/workbench-password,或环境变量)。
   - 只读项目文件夹里的文件;写操作只走 3-工具/db.py(状态规则、人工关卡、留痕都由它把关)。
   - 工作台里点的按钮,一律记为 --by 人工,备注"工作台"。
 只用 Python 标准库。
 """
-import argparse, base64, json, mimetypes, os, re, shutil, sqlite3, subprocess, sys, threading, time, webbrowser
+import argparse, base64, json, mimetypes, os, re, secrets, shutil, socket, sqlite3, subprocess, sys, threading, time, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
@@ -29,6 +31,88 @@ import db  # noqa: E402
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv"}
 SEC = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2}(?:\.\d+)?)$")
+
+# 运行时由 main() 填:密码、允许的 Host、是否局域网
+WB_PASSWORD = None
+WB_ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+WB_LAN = False
+AUTH_REALM = "SOP-Workbench"  # HTTP 头必须是 latin-1,不能用中文
+KEYCHAIN_SERVICE = "video-clip-sop"
+KEYCHAIN_ACCOUNT = "workbench-password"
+
+
+def load_cfg():
+    p = ROOT / "配置.json"
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def lan_ips():
+    """本机非回环 IPv4,给局域网 Host / Origin 白名单用。"""
+    out = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127."):
+                out.add(ip)
+    except Exception:
+        pass
+    # 兜底:连 UDP 探默认出口地址(不真正发包)
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127."):
+            out.add(ip)
+    except Exception:
+        pass
+    return out
+
+
+def load_password():
+    """密码不入库。优先级:环境变量 → 密码文件 → macOS 钥匙串。"""
+    env = (os.environ.get("VIDEO_CLIP_SOP_WORKBENCH_PASSWORD") or "").strip()
+    if env:
+        return env
+    fpath = (os.environ.get("VIDEO_CLIP_SOP_WORKBENCH_PASSWORD_FILE") or "").strip()
+    if fpath:
+        try:
+            return Path(fpath).expanduser().read_text(encoding="utf-8").strip()
+        except Exception:
+            return None
+    try:
+        r = subprocess.run(
+            ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r.returncode == 0:
+            return (r.stdout or "").strip() or None
+    except Exception:
+        pass
+    return None
+
+
+def is_private_host(host):
+    if not host:
+        return False
+    if host in ("127.0.0.1", "localhost"):
+        return True
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)\.(\d+)$", host)
+    if not m:
+        return False
+    a, b = int(m[1]), int(m[2])
+    if a == 10:
+        return True
+    if a == 172 and 16 <= b <= 31:
+        return True
+    if a == 192 and b == 168:
+        return True
+    return False
 
 
 # ---------------- 读 ----------------
@@ -1172,9 +1256,50 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _req_host(self):
+        return (self.headers.get("Host") or "").split(":")[0].strip().lower()
+
     def _ok_host(self):
-        host = (self.headers.get("Host") or "").split(":")[0]
-        return host in ("127.0.0.1", "localhost")
+        host = self._req_host()
+        if host in WB_ALLOWED_HOSTS:
+            return True
+        # 局域网模式下允许私网 IP(密码已拦);避免 DHCP 换 IP 后 Host 对不上白名单
+        return WB_LAN and is_private_host(host)
+
+    def _ok_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        h = (urlparse(origin).hostname or "").lower()
+        if h in WB_ALLOWED_HOSTS:
+            return True
+        return WB_LAN and is_private_host(h)
+
+    def _check_auth(self):
+        if not WB_PASSWORD:
+            return True
+        auth = self.headers.get("Authorization") or ""
+        if not auth.startswith("Basic "):
+            return False
+        try:
+            raw = base64.b64decode(auth[6:].strip()).decode("utf-8", "replace")
+            _user, pw = raw.split(":", 1)
+        except Exception:
+            return False
+        return secrets.compare_digest(pw, WB_PASSWORD)
+
+    def _need_auth(self):
+        if self._check_auth():
+            return False
+        body = '{"错误":"需要密码"}'.encode("utf-8")
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", f'Basic realm="{AUTH_REALM}", charset="UTF-8"')
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+        return True
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
@@ -1189,7 +1314,9 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self._ok_host():
-            return self._send(403, {"错误": "只允许本机访问"})
+            return self._send(403, {"错误": "只允许本机或局域网访问"})
+        if self._need_auth():
+            return
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
@@ -1209,9 +1336,10 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._ok_host():
-            return self._send(403, {"错误": "只允许本机访问"})
-        origin = self.headers.get("Origin")
-        if origin and urlparse(origin).hostname not in ("127.0.0.1", "localhost"):
+            return self._send(403, {"错误": "只允许本机或局域网访问"})
+        if self._need_auth():
+            return
+        if not self._ok_origin():
             return self._send(403, {"错误": "来源不允许"})
         if self.path != "/api/action" or "json" not in (self.headers.get("Content-Type") or ""):
             return self._send(400, {"错误": "请求不合法"})
@@ -1274,17 +1402,37 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
+    global WB_PASSWORD, WB_ALLOWED_HOSTS, WB_LAN
+    cfg = load_cfg()
     ap = argparse.ArgumentParser(description="视频剪辑 SOP 本地工作台")
-    ap.add_argument("--port", type=int, default=int(db.CFG.get("工作台端口") or 8765))
+    ap.add_argument("--port", type=int, default=int(cfg.get("工作台端口") or 8765))
+    ap.add_argument("--bind", default="", help="监听地址;局域网填 0.0.0.0")
     ap.add_argument("--no-open", action="store_true")
     a = ap.parse_args()
     if not db.DB.exists():
         sys.exit("还没有数据库,先运行:python3 3-工具/db.py init")
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
-    url = f"http://127.0.0.1:{a.port}/"
-    print(f"工作台已启动:{url}  (Ctrl+C 停止)")
+
+    want_lan = bool(cfg.get("工作台局域网")) or (a.bind in ("0.0.0.0", "::"))
+    bind = a.bind or ("0.0.0.0" if want_lan else "127.0.0.1")
+    WB_LAN = bind not in ("127.0.0.1", "::1")
+    WB_PASSWORD = load_password()
+    if WB_LAN and not WB_PASSWORD:
+        sys.exit(
+            "局域网模式必须先设密码。任选其一:\n"
+            "  security add-generic-password -s video-clip-sop -a workbench-password -w\n"
+            "  或设置环境变量 VIDEO_CLIP_SOP_WORKBENCH_PASSWORD / VIDEO_CLIP_SOP_WORKBENCH_PASSWORD_FILE"
+        )
+
+    ips = lan_ips()
+    WB_ALLOWED_HOSTS = {"127.0.0.1", "localhost"} | ips
+    srv = ThreadingHTTPServer((bind, a.port), H)
+    local_url = f"http://127.0.0.1:{a.port}/"
+    lan_urls = [f"http://{ip}:{a.port}/" for ip in sorted(ips)]
+    print(f"工作台已启动:{local_url}  bind={bind}  密码={'开' if WB_PASSWORD else '关'}  (Ctrl+C 停止)")
+    if WB_LAN and lan_urls:
+        print("局域网访问:" + "  ".join(lan_urls) + "  (浏览器会要用户名/密码;用户名随意,密码为所设工作台密码)")
     if not a.no_open:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.8, lambda: webbrowser.open(local_url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
