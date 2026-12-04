@@ -343,8 +343,8 @@ setInterval(pollLive,3000);setTimeout(pollLive,300);
 function renderAuto(){const a=S.自动处理||{};
   const half=a.配置!==a.定时任务?`<div class="hint" style="color:var(--bad)">状态不一致,请关掉再打开一次</div>`:"";
   $("#auto").innerHTML=`<div class="auto"><button class="sw ${a.开启?"on":""}" onclick="toggleAuto(${!a.开启})" title="自动处理"></button><div><div style="color:var(--text);font-size:13px">自动处理</div>
-   <div class="hint">${a.开启?`已开启 · 每 ${Math.round((a.间隔秒||300)/60)} 分钟看一次,做完一步马上接下一步`:"已关闭 · AI 不会自己开工"}</div>${half}</div></div>`}
-function toggleAuto(on){if(on)modal("打开自动处理?",`打开后,这台电脑会每隔几分钟检查一次:有 AI 能做的事(整理录像、复盘、剪辑、做封面、定时发布、看数据)就自动启动 AI 去做,做完一步马上接着做下一步,直到需要你拍板。<br><br>挑片段、看片、选封面、确认发布这些<b style="color:var(--gold)">仍然要你来点</b>,AI 不会替你决定。电脑要保持开机、不合盖休眠。`,"打开",()=>act({动作:"自动处理",开启:true},"自动处理已开启"));
+   <div class="hint">${a.开启?`已开启 · 每 ${Math.round((a.间隔秒||300)/60)} 分钟巡检;你确认后马上接着干,不用干等`:"已关闭 · AI 不会自己开工"}</div>${half}</div></div>`}
+function toggleAuto(on){if(on)modal("打开自动处理?",`打开后,这台电脑会定期巡检:有 AI 能做的事就自动去做,做完一步马上接下一步。<br><br>你在工作台<b style="color:var(--gold)">挑片段 / 看片 / 选封面 / 确认发布</b>之后会<b>立刻</b>接着跑,不用再等下一轮巡检。<br><br>这些拍板关卡仍然要你来点,AI 不会替你决定。电脑要保持开机、不合盖休眠。`,"打开",()=>act({动作:"自动处理",开启:true},"自动处理已开启"));
   else modal("关闭自动处理?","关闭后 AI 不会自己开工;正在做的那一步会做完。","关闭",()=>act({动作:"自动处理",开启:false},"自动处理已关闭"),true)}
 let gatesOpen=false;
 const GATE_INFO={
@@ -363,14 +363,26 @@ function toggleGate(k,on){const v=GATE_INFO[k];
    <div class="btns"><button class="btn" onclick="closeModal()">取消</button><button class="btn bad" id="mok" disabled>仍然打开</button></div>`;
   $("#modal").style.display="flex";$("#gack").onchange=e=>$("#mok").disabled=!e.target.checked;
   $("#mok").onclick=()=>{closeModal();act({动作:"代审",关卡:k,开启:true},`AI 代审·${v.t} 已打开`)}}
-function renderSettings(){renderAuto();renderGates();const o=S.可选设置||{};const cur={驱动AI:S.配置.驱动AI,剪辑工具:S.配置.剪辑工具,Cursor模型:S.配置.Cursor模型||"composer-2.5"};
-  const lab={驱动AI:"驱动 AI(谁来干活)",剪辑工具:"剪辑工具",Cursor模型:"Cursor 模型(仅 Cursor CLI)"};
-  $("#settings").innerHTML=Object.entries(o).map(([k,opts])=>{const c=opts.find(x=>x.值===cur[k])||{};
-   return `<div class="set"><label>${lab[k]||k}</label><select onchange="changeSetting('${k}',this)">${opts.map(x=>`<option value="${esc(x.值)}" ${x.值===cur[k]?"selected":""}>${esc(x.值)}${x.已安装?"":"(未安装)"}</option>`).join("")}</select>
-   ${c.已安装===false?`<div class="hint" style="color:var(--bad)">这台电脑还没装 ${esc(c.值)},让 AI 运行环境检查帮你装</div>`:c.说明?`<div class="hint">${esc(c.说明)}</div>`:""}</div>`}).join("")}
-function changeSetting(k,sel){const v=sel.value,old=S.配置[k];const opt=(S.可选设置[k]||[]).find(x=>x.值===v)||{};
-  const warn=opt.已安装?"":`<br><span style="color:var(--bad)">注意:这台电脑还没装 ${esc(v)},切换后 AI 会用不了,需要先装好。</span>`;
-  const tip=k==="剪辑工具"?"只对之后新剪的视频生效,已经剪好的不受影响。":k==="Cursor模型"?"只在驱动 AI = Cursor CLI 时生效;额度用尽可换 grok。":"下次启动 AI 时生效,正在进行的那一步不受影响。";
+function settingBlock(k,opts,cur,lab,hint){const c=opts.find(x=>x.值===cur)||{};
+  return `<div class="set"><label>${lab||k}</label><select onchange="changeSetting('${k}',this)">${opts.map(x=>`<option value="${esc(x.值)}" ${x.值===cur?"selected":""}>${esc(x.值)}${x.已安装?"":"(未安装)"}</option>`).join("")}</select>
+   ${c.已安装===false?`<div class="hint" style="color:var(--bad)">这台电脑还没装 ${esc(c.值)},让 AI 运行环境检查帮你装</div>`:(hint||c.说明)?`<div class="hint">${esc(hint||c.说明||"")}</div>`:""}</div>`}
+function renderSettings(){renderAuto();renderGates();const o=S.可选设置||{};
+  const drv=S.配置.驱动AI,edit=S.配置.剪辑工具;
+  const modelKey=(o.驱动模型键||{})[drv],modelOpts=(o.驱动模型||{})[drv]||[];
+  const modelCur=modelKey?(S.配置[modelKey]||(modelOpts[0]&&modelOpts[0].值)||""):"";
+  let html="";
+  // 顺序:驱动 AI → 该驱动的模型 → 剪辑工具
+  if(o.驱动AI)html+=settingBlock("驱动AI",o.驱动AI,drv,"驱动 AI(谁来干活)");
+  if(modelKey&&modelOpts.length)html+=settingBlock(modelKey,modelOpts,modelCur,"模型(当前驱动)",`随「${drv}」切换;下次启动 AI 生效`);
+  else if(drv==="Pi")html+=`<div class="set"><label>模型(当前驱动)</label><div class="hint">Pi 的模型在它自己的 /login 里设,工作台不代选</div></div>`;
+  if(o.剪辑工具)html+=settingBlock("剪辑工具",o.剪辑工具,edit,"剪辑工具");
+  $("#settings").innerHTML=html}
+function changeSetting(k,sel){const v=sel.value,old=S.配置[k];
+  const o=S.可选设置||{};const drv=S.配置.驱动AI;
+  const pool=o[k]||(o.驱动模型&&o.驱动模型[drv])||[];
+  const opt=pool.find(x=>x.值===v)||{};
+  const warn=opt.已安装===false?`<br><span style="color:var(--bad)">注意:这台电脑还没装 ${esc(v)},切换后 AI 会用不了,需要先装好。</span>`:"";
+  const tip=k==="剪辑工具"?"只对之后新剪的视频生效,已经剪好的不受影响。":(k.endsWith("模型")?"只作用于当前这类驱动;下次启动 AI 时生效。":"下次启动 AI 时生效,正在进行的那一步不受影响。");
   sel.value=old;modal(`把${k}换成 ${v}?`,tip+warn,"确认更换",()=>act({动作:"设置",项:k,值:v},"已更换"))}
 function go(p){page=p;location.hash=p;render();$("main").scrollTop=0}
 document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>go(b.dataset.p));

@@ -342,7 +342,9 @@ def state():
     c.close()
     return {"文件夹": folder_info(), "项目路径": str(ROOT), "待办": todo, "素材": sources, "切片": clips, "发布": pubs, "最近操作": events, "分组": groups,
             "收件": inbox_files(), "偏好": pref, "环境提醒": db.CFG.get("环境提醒") or "", "AI在做": sorted(busy),
-            "配置": {k: db.CFG.get(k) for k in ("发布平台", "成片时长", "驱动AI", "剪辑工具", "Cursor模型", "自动执行", "封面图形风格", "发布排期", "AI代审", "重剪上限")},
+            "配置": {k: db.CFG.get(k) for k in (
+                "发布平台", "成片时长", "驱动AI", "剪辑工具", "自动执行", "封面图形风格", "发布排期", "AI代审", "重剪上限",
+                "Claude模型", "Cursor模型", "Codex模型", "Pi模型")},
             "可选设置": settings_options(), "自动处理": auto_status()}
 
 
@@ -433,7 +435,7 @@ def decide(gate, oid, adopt="", reject="", tags="", note="", files=""):
 
 
 def clear_cooldown(ids):
-    """用户在工作台处理过这些对象:让监测脚本下一轮立即可以重试,并马上检查一次。"""
+    """用户在工作台处理过这些对象:解除冷却,并立刻强制跑一轮监测(不必干等 5 分钟间隔)。"""
     ids = [i for i in ids if i]
     if not ids:
         return
@@ -443,23 +445,52 @@ def clear_cooldown(ids):
     except Exception:
         have = []
     f.write_text(json.dumps({"对象": sorted(set(have) | set(ids))}, ensure_ascii=False))
-    kick()
+    # 人工确认后必须马上接 AI:强制绕过「今日次数/指纹相同」,并在当前任务结束后再踢
+    kick(force=True, urgent=True)
 
 
 _last_kick = [0.0]
 
 
-def kick():
-    """自动处理开着时,马上跑一次检查(不用等下一个 5 分钟)。已有任务在跑就什么也不做。"""
-    if not db.CFG.get("自动执行") or os.environ.get("SOP_NO_KICK") or time.time() - _last_kick[0] < 30:
+def kick(force=False, urgent=False):
+    """自动处理开着时,马上跑一次检查(不用等下一个监测间隔)。
+
+    force: 带 --force,忽略今日次数上限与「待办指纹相同」。
+    urgent: 人工确认等场景;不受 30 秒节流;若此刻有任务在跑,等锁释放后再踢。
+    """
+    if not db.CFG.get("自动执行") or os.environ.get("SOP_NO_KICK"):
         return
-    if (ROOT / "data" / ".watch.lock").exists():
+    if not urgent and time.time() - _last_kick[0] < 30:
         return
-    _last_kick[0] = time.time()
     log = ROOT / "data" / "运行日志" / "autorun.log"
     log.parent.mkdir(exist_ok=True)
-    subprocess.Popen([sys.executable, str(ROOT / "3-工具" / "watch.py"), "--once"], cwd=ROOT,
-                     stdout=open(log, "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    lock = ROOT / "data" / ".watch.lock"
+    args = [sys.executable, str(ROOT / "3-工具" / "watch.py"), "--once"]
+    if force:
+        args.append("--force")
+
+    def launch():
+        _last_kick[0] = time.time()
+        subprocess.Popen(args, cwd=ROOT, stdout=open(log, "a"), stderr=subprocess.STDOUT, start_new_session=True)
+
+    if lock.exists():
+        if not urgent:
+            return
+        # 当前 AI 还在干:后台等到锁消失再强制跑,避免人工确认后还要空等下一轮 5 分钟
+        waiter = (
+            "import pathlib,subprocess,sys,time\n"
+            f"root=pathlib.Path({str(ROOT)!r})\n"
+            "lock=root/'data'/'.watch.lock'\n"
+            "for _ in range(7200):\n"  # 最多等 2 小时
+            "  if not lock.exists(): break\n"
+            "  time.sleep(2)\n"
+            f"log=open(root/'data'/'运行日志'/'autorun.log','a')\n"
+            f"subprocess.Popen({args!r},cwd=str(root),stdout=log,stderr=subprocess.STDOUT,start_new_session=True)\n"
+        )
+        _last_kick[0] = time.time()
+        subprocess.Popen([sys.executable, "-c", waiter], cwd=ROOT, start_new_session=True)
+        return
+    launch()
 
 
 # ---------------- 写:只通过 db.py ----------------
@@ -1017,16 +1048,30 @@ def upload_ref(a):
     return True, msg
 
 
-# 左下角设置:只允许改这几项,值只能从列表里选
+# 左下角设置:驱动 AI / 剪辑工具;模型按当前驱动另表(DRIVER_MODELS)
 SETTINGS = {
     "驱动AI": {"Claude Code": {"驱动命令": "zsh 3-工具/脚本/run_claude.sh {prompt}"},
                "Codex": {"驱动命令": "zsh 3-工具/脚本/run_codex.sh {prompt}"},
                "Cursor CLI": {"驱动命令": "zsh 3-工具/脚本/run_cursor.sh {prompt}"},
                "Pi": {"驱动命令": "zsh 3-工具/脚本/run_pi.sh {prompt}"}},
     "剪辑工具": {"ChatCut": {}, "ffmpeg": {}},
-    # 仅驱动AI=Cursor CLI 时生效;其它名字可手改 配置.json
-    "Cursor模型": {"composer-2.5": {}, "composer-2": {}, "grok": {}},
 }
+# 各驱动对应的配置字段与可选模型(界面显示在「驱动 AI」正下方)
+MODEL_KEY_BY_DRIVER = {
+    "Claude Code": "Claude模型",
+    "Cursor CLI": "Cursor模型",
+    "Codex": "Codex模型",
+    "Pi": "Pi模型",
+}
+DRIVER_MODELS = {
+    "Claude Code": {"sonnet": {"说明": "默认推荐"}, "opus": {"说明": "更强,更吃额度"}, "haiku": {"说明": "更快更省"}},
+    "Cursor CLI": {"composer-2.5": {"说明": "默认推荐;额度用尽可换 grok"},
+                   "composer-2": {"说明": "Cursor Composer"},
+                   "grok": {"说明": "额度不够时的备选"}},
+    "Codex": {"gpt-5.1-codex": {"说明": "Codex 默认档"}, "o3": {"说明": "更强"}, "o4-mini": {"说明": "更快更省"}},
+    "Pi": {},  # Pi 模型在自身 /login 里设,工作台不代选
+}
+MODEL_SETTINGS = {MODEL_KEY_BY_DRIVER[d]: opts for d, opts in DRIVER_MODELS.items() if opts}
 
 
 def settings_options():
@@ -1034,17 +1079,24 @@ def settings_options():
     os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", os.environ.get("PATH", "")])
     have = {"Claude Code": bool(shutil.which("claude")), "Codex": bool(shutil.which("codex")),
             "Cursor CLI": bool(shutil.which("cursor-agent") or shutil.which("agent")), "Pi": bool(shutil.which("pi")),
-            "ChatCut": Path("/Applications/ChatCut.app").exists(), "ffmpeg": bool(shutil.which("ffmpeg")),
-            "composer-2.5": True, "composer-2": True, "grok": True}
+            "ChatCut": Path("/Applications/ChatCut.app").exists(), "ffmpeg": bool(shutil.which("ffmpeg"))}
     note = {"Claude Code": "推荐", "Codex": "", "Cursor CLI": "用 Cursor 账号额度", "Pi": "开源,自带模型账号;看不到逐步过程",
-            "ChatCut": "有标题栏、金句卡等动效包装", "ffmpeg": "免费,只做基础剪辑和字幕",
-            "composer-2.5": "Cursor 默认推荐;额度用尽可换 grok", "composer-2": "Cursor Composer", "grok": "额度不够时的备选"}
-    return {k: [{"值": v, "已安装": have.get(v, True), "说明": note.get(v, "")} for v in opts] for k, opts in SETTINGS.items()}
+            "ChatCut": "有标题栏、金句卡等动效包装", "ffmpeg": "免费,只做基础剪辑和字幕"}
+    out = {k: [{"值": v, "已安装": have.get(v, True), "说明": note.get(v, "")} for v in opts]
+           for k, opts in SETTINGS.items()}
+    # 驱动 → 模型列表;前端按当前驱动 AI 渲染在其下方
+    out["驱动模型"] = {
+        d: [{"值": m, "已安装": True, "说明": meta.get("说明", "")} for m, meta in opts.items()]
+        for d, opts in DRIVER_MODELS.items()
+    }
+    out["驱动模型键"] = dict(MODEL_KEY_BY_DRIVER)
+    return out
 
 
 def change_setting(a):
     key, val = a.get("项"), a.get("值")
-    if key not in SETTINGS or val not in SETTINGS[key]:
+    table = SETTINGS if key in SETTINGS else MODEL_SETTINGS if key in MODEL_SETTINGS else None
+    if not table or val not in table[key]:
         return False, "不支持的设置"
     cfg_path = ROOT / "配置.json"
     if not cfg_path.exists():
@@ -1052,11 +1104,18 @@ def change_setting(a):
     cfg = json.loads(cfg_path.read_text())
     old = cfg.get(key)
     cfg[key] = val
-    cfg.update(SETTINGS[key][val])
+    # 模型项只有说明、无额外配置字段;驱动/剪辑才 merge 旁路字段
+    extra_cfg = table[key][val]
+    cfg.update({k: v for k, v in extra_cfg.items() if k != "说明"})
     cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
     db.CFG.clear()
     db.CFG.update(cfg)
-    extra = "(只对之后新剪的视频生效)" if key == "剪辑工具" else "(下次启动 AI 时生效)"
+    if key == "剪辑工具":
+        extra = "(只对之后新剪的视频生效)"
+    elif key in MODEL_SETTINGS:
+        extra = "(下次启动 AI 时生效;只作用于对应驱动)"
+    else:
+        extra = "(下次启动 AI 时生效)"
     return True, f"{key}:{old} → {val} {extra}"
 
 
@@ -1212,7 +1271,9 @@ def set_auto(on):
     cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1) + "\n")
     db.CFG.clear()
     db.CFG.update(cfg)
-    return True, ("自动处理已开启:每 %s 秒检查一次,有活就让 AI 接着做" % cfg.get("监测间隔秒", 300)) if on else "自动处理已关闭"
+    if on:
+        kick(force=True)  # 打开后马上跑一轮,不用干等监测间隔
+    return True, ("自动处理已开启:已立即检查一次,之后每 %s 秒再看" % cfg.get("监测间隔秒", 300)) if on else "自动处理已关闭"
 
 
 def set_gate(a):
