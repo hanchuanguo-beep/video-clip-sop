@@ -25,7 +25,7 @@
 
 AI 代审:配置.json 的 "AI代审" 里某个关卡(挑选/看片/选封面/确认发布)被用户打开时,
 AI 可以用 --by AI代审 代替用户做这个关卡;没打开时一律拒绝。每次代审都记入 events。
-  python3 3-工具/db.py plan-slots                    给"待发布"的记录排定时时间(只读,不写库)
+  python3 3-工具/db.py plan-slots                    给"待发布"排定时时间并写进 publishes.发布时间
   python3 3-工具/db.py overlap <切片ID>               和同一场录像里其他在做的片段重叠了多少秒(只读)
   python3 3-工具/db.py checked <发布ID> "<在平台后台亲眼看到的内容>"   记一次"上次核对"(时间自动填)
   python3 3-工具/db.py decide --关卡 挑选|看片|选封面|确认发布|整场录像|中途不做|"AI 故障" --对象 <ID> [--采纳 ...] [--否定 ...] [--标签 太长,钩子弱] [--备注 ...] [--附件 ...] --by 人工
@@ -404,8 +404,8 @@ def cmd_list(a):
 
 
 def check_by(by):
-    if by not in ("AI", "人工", "AI代审"):
-        die("--by 只能是 AI、人工 或 AI代审")
+    if by not in ("AI", "人工", "AI代审", "监测"):
+        die("--by 只能是 AI、人工、AI代审 或 监测")
 
 
 def transition(c, kind, oid, new, by, note=""):
@@ -420,7 +420,9 @@ def transition(c, kind, oid, new, by, note=""):
     plain = {s.rstrip("*") for s in allowed}
     if new not in plain:
         die(f"{oid}:不允许从'{old}'改到'{new}'。允许:" + "、".join(sorted(s.rstrip('*') + ('(仅人工)' if s.endswith('*') else '') for s in allowed)))
-    if (new + "*") in allowed and by != "人工":
+    # 监测自动重试:仅允许 发布「需人工」→「待发布」(扫码类由 watch 侧过滤)
+    monitor_ok = by == "监测" and kind == "pub" and old == "需人工" and new == "待发布"
+    if (new + "*") in allowed and by != "人工" and not monitor_ok:
         g = gate_of(kind, old, new)
         if not (by == "AI代审" and g and gate_on(g)):
             hint = f"(用户可在工作台打开「AI 代审·{g}」)" if g else ""
@@ -714,7 +716,8 @@ def cmd_add_metrics(a):
 
 
 def cmd_plan_slots(a):
-    """按配置.发布排期给待发布排定时:每天最多 N 条(默认=时间点个数),占满则顺延下一天。"""
+    """按配置.发布排期给待发布排定时:每天最多 N 条(默认=时间点个数),占满则顺延下一天。
+    新排出的时间直接写进 publishes.发布时间(不再只打印 SLOT)。"""
     c = conn()
     s = CFG.get("发布排期", {"时间点": ["10:00", "12:00"], "每天最多条数": 2, "最少提前小时": 2, "最多天数": 14})
     points = s.get("时间点") or ["10:00", "12:00"]
@@ -723,6 +726,7 @@ def cmd_plan_slots(a):
     earliest, latest = t + timedelta(hours=s["最少提前小时"]), t + timedelta(days=s["最多天数"])
     taken = {}       # 平台 -> set("YYYY-MM-DD HH:MM")
     day_count = {}   # 平台 -> {"YYYY-MM-DD": n}
+    wrote = 0
 
     def mark(plat, pt):
         k = pt.strftime("%Y-%m-%d %H:%M")
@@ -758,9 +762,17 @@ def cmd_plan_slots(a):
                 break
         if got:
             mark(r["平台"], got)
-            print(f"SLOT {r['publish_id']} {got.strftime('%Y-%m-%d %H:%M')} 排定")
+            iso = got.strftime("%Y-%m-%dT%H:%M:00+08:00")
+            c.execute("update publishes set 发布时间=?, 更新时间=? where publish_id=?",
+                      (iso, now(), r["publish_id"]))
+            log(c, "pub", r["publish_id"], "plan-slots 写库", r["发布时间"], iso, "AI", "排期写入发布时间")
+            wrote += 1
+            print(f"SLOT {r['publish_id']} {got.strftime('%Y-%m-%d %H:%M')} 排定(已写库)")
         else:
             print(f"FULL {r['publish_id']} {s['最多天数']} 天内没有空位,应标需人工")
+    if wrote:
+        c.commit()
+        print(f"已写入 {wrote} 条发布时间")
 
 
 def main():

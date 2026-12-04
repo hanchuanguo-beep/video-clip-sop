@@ -342,7 +342,7 @@ def state():
     c.close()
     return {"文件夹": folder_info(), "项目路径": str(ROOT), "待办": todo, "素材": sources, "切片": clips, "发布": pubs, "最近操作": events, "分组": groups,
             "收件": inbox_files(), "偏好": pref, "环境提醒": db.CFG.get("环境提醒") or "", "AI在做": sorted(busy),
-            "配置": {k: db.CFG.get(k) for k in ("发布平台", "成片时长", "驱动AI", "剪辑工具", "自动执行", "封面图形风格", "发布排期", "AI代审", "重剪上限")},
+            "配置": {k: db.CFG.get(k) for k in ("发布平台", "成片时长", "驱动AI", "剪辑工具", "Cursor模型", "自动执行", "封面图形风格", "发布排期", "AI代审", "重剪上限")},
             "可选设置": settings_options(), "自动处理": auto_status()}
 
 
@@ -819,18 +819,35 @@ def stuck_marks(c, sources, clips, pubs):
     started = age_h(li.get("开始")) if li else None
     auto = bool(db.CFG.get("自动执行"))
 
+    ws = watch_state()
+
+    def last_note(oids):
+        for o in oids:
+            r = (ws.get(o) or {}).get("最近结果") or {}
+            if r.get("说明"):
+                return f"{r.get('结果') or ''} {r['说明']}".strip()
+        return ""
+
     def mark(oids, st, ts):
+        note = last_note(oids)
+        # 额度失败优先展示,别笼统写成「可能卡住了」
+        if note and ("额度" in note or "weekly usage" in note.lower() or "Buy credits" in note):
+            return "驱动模型额度不足:" + note
         if busy & set(oids):
+            step = (li.get("步骤") or "").strip()
+            step_bit = f"[{step}] " if step else ""
             if started is not None and started * 60 > run_min:
-                return f"AI 已经做了 {int(started * 60)} 分钟,超过 {int(run_min)} 分钟的提醒线;最长 3 小时会被自动中断,中断后可以重试或关掉"
+                base = f"{step_bit}AI 已经做了 {int(started * 60)} 分钟,超过 {int(run_min)} 分钟的提醒线;可中断后重试"
+                return base + (f"；最近:{note}" if note else "")
             return None
         h = age_h(ts)
         if h is None:
             return None
         if st == "剪辑中" and h > 0.2:
-            return "上次剪到一半中断了(AI 没在做它);可以现在重试,或者关掉"
+            return "上次剪到一半中断了(AI 没在做它);可以现在重试,或者关掉" + (f"；最近:{note}" if note else "")
         if auto and h > queue_h:
-            return f"在这一步停了 {int(h)} 小时还没往下走(提醒线 {int(queue_h)} 小时);可以现在重试,或者关掉"
+            base = f"在这一步停了 {int(h)} 小时还没往下走(提醒线 {int(queue_h)} 小时)"
+            return base + (f"；最近:{note}" if note else "") + ";可以现在重试,或者关掉"
         return None
     for s in sources:
         s["卡住"] = mark([s["source_id"]], s["状态"], s.get("更新时间")) if s["状态"] in ("待整理", "已整理") else None
@@ -1007,6 +1024,8 @@ SETTINGS = {
                "Cursor CLI": {"驱动命令": "zsh 3-工具/脚本/run_cursor.sh {prompt}"},
                "Pi": {"驱动命令": "zsh 3-工具/脚本/run_pi.sh {prompt}"}},
     "剪辑工具": {"ChatCut": {}, "ffmpeg": {}},
+    # 仅驱动AI=Cursor CLI 时生效;其它名字可手改 配置.json
+    "Cursor模型": {"composer-2.5": {}, "composer-2": {}, "grok": {}},
 }
 
 
@@ -1015,8 +1034,11 @@ def settings_options():
     os.environ["PATH"] = os.pathsep.join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", os.environ.get("PATH", "")])
     have = {"Claude Code": bool(shutil.which("claude")), "Codex": bool(shutil.which("codex")),
             "Cursor CLI": bool(shutil.which("cursor-agent") or shutil.which("agent")), "Pi": bool(shutil.which("pi")),
-            "ChatCut": Path("/Applications/ChatCut.app").exists(), "ffmpeg": bool(shutil.which("ffmpeg"))}
-    note = {"Claude Code": "推荐", "Codex": "", "Cursor CLI": "用 Cursor 账号额度", "Pi": "开源,自带模型账号;看不到逐步过程", "ChatCut": "有标题栏、金句卡等动效包装", "ffmpeg": "免费,只做基础剪辑和字幕"}
+            "ChatCut": Path("/Applications/ChatCut.app").exists(), "ffmpeg": bool(shutil.which("ffmpeg")),
+            "composer-2.5": True, "composer-2": True, "grok": True}
+    note = {"Claude Code": "推荐", "Codex": "", "Cursor CLI": "用 Cursor 账号额度", "Pi": "开源,自带模型账号;看不到逐步过程",
+            "ChatCut": "有标题栏、金句卡等动效包装", "ffmpeg": "免费,只做基础剪辑和字幕",
+            "composer-2.5": "Cursor 默认推荐;额度用尽可换 grok", "composer-2": "Cursor Composer", "grok": "额度不够时的备选"}
     return {k: [{"值": v, "已安装": have.get(v, True), "说明": note.get(v, "")} for v in opts] for k, opts in SETTINGS.items()}
 
 
