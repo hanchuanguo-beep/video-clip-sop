@@ -3,9 +3,9 @@
 > 长录像 → 竖屏短视频 → 定时发布 → 用数据改标准  
 > 一套给人和 AI 一起用的本地工作流模板。
 
-**作者：** [呆胶布](https://daijiaobu.com/)  
-**GitHub：** [CrazyGoudanli](https://github.com/CrazyGoudanli)  
-**网站：** https://daijiaobu.com/
+**作者：** [美人鱼战士](https://meirenyuzhanshi.com/)  
+**GitHub：** [hanchuanguo-beep](https://github.com/hanchuanguo-beep)  
+**网站：** https://meirenyuzhanshi.com/
 
 本仓库是**公开分享模板**：有完整流程、质量标准和工具说明，**没有**任何人的业务数据库、平台账号、本机绝对路径或运行日志。克隆下来后，按下面步骤配置即可自己跑。
 
@@ -45,7 +45,7 @@
 把整个仓库打开后，对 AI 说：
 
 ```text
-请把 https://github.com/CrazyGoudanli/video-clip-sop 克隆到我的电脑（没有 git 就先帮我装），
+请把 https://github.com/hanchuanguo-beep/video-clip-sop 克隆到我的电脑（没有 git 就先帮我装），
 进入项目后完整阅读 AGENTS.md，按其中「第一次启动」部署：
 按「启动问卷.md」一次问我一两题生成 配置.json，
 运行 python3 3-工具/check_env.py --fix，缺的工具你能装就直接装，需要我操作的用大白话告诉我并等我，
@@ -281,4 +281,4 @@ zsh 3-工具/脚本/safe_upgrade.sh
 
 本项目以 [MIT 协议](./LICENSE) 开源：可以免费使用、修改、商用和再分发，保留原作者署名与协议文本即可。请自行遵守各内容平台规则与当地法律；不要用它绕过平台风控或未授权抓取。选题与文案语气请按自己的账号定位改 `2-标准/`。
 
-有问题可以开 Issue，或通过 [daijiaobu.com](https://daijiaobu.com/) 找到呆胶布。
+有问题可以开 Issue，或通过 [meirenyuzhanshi.com](https://meirenyuzhanshi.com/) 找到美人鱼战士。

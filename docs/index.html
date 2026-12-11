@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>百搭剪辑 · 把录像扔进去，剩下的交给它</title>
-<meta name="description" content="百搭剪辑：开源的 AI 视频工作流。长录像自动转写、挑片段、剪辑、写文案、做封面、多平台定时发布，再用发布数据反过来优化自己。交给任何 AI Agent 都能跑，越用越像你。">
-<meta property="og:title" content="百搭剪辑 · 一个会长成你样子的 AI 剪辑团队">
+<title>千遍剪辑 · 把录像扔进去，剩下的交给它</title>
+<meta name="description" content="千遍剪辑：开源的 AI 视频工作流。长录像自动转写、挑片段、剪辑、写文案、做封面、多平台定时发布，再用发布数据反过来优化自己。交给任何 AI Agent 都能跑，越用越像你。">
+<meta property="og:title" content="千遍剪辑 · 一个会长成你样子的 AI 剪辑团队">
 <meta property="og:description" content="长录像 → 切片 → 文案 → 封面 → 多平台定时发布 → 数据回流优化。开源免费，本地运行。">
-<meta name="theme-color" content="#0a0a0d">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0a0d'/%3E%3Cpath d='M18 16h18a10 10 0 0 1 0 20H18zM18 36h20a10 10 0 0 1 0 20H18z' fill='none' stroke='%23f5c04a' stroke-width='6'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#faf7f2">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b84a27'/%3E%3Ccircle cx='30' cy='30' r='14' fill='none' stroke='%23faf7f2' stroke-width='5.5'/%3E%3Cpath d='M38 38l11 11' stroke='%23faf7f2' stroke-width='5.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root{
-  --bg:#0a0a0d;--bg2:#121217;--card:#16161c;--line:#26262f;--line2:#33333d;
-  --tx:#f2f2f5;--tx2:#a9a9b6;--tx3:#6f6f7c;
-  --gold:#f5c04a;--gold2:#ffdf8a;--goldbg:rgba(245,192,74,.10);
-  --me:#7cc4ff;--mebg:rgba(124,196,255,.10);--ok:#5fd39a;
+  --bg:#faf7f2;--bg2:#f3ede2;--card:#ffffff;--line:#e5ddd0;--line2:#d5cab8;
+  --tx:#1e1b18;--tx2:#6b645c;--tx3:#9a9186;
+  --gold:#b84a27;--gold2:#9e3b1c;--goldbg:rgba(184,74,39,.08);
+  --me:#2c639e;--mebg:rgba(44,99,158,.08);--ok:#1f7a53;
   --r:16px;
 }
 *{box-sizing:border-box;margin:0;padding:0}
@@ -27,11 +27,12 @@ a{color:inherit;text-decoration:none}
 section{padding:110px 0;position:relative;scroll-margin-top:40px}
 .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;letter-spacing:.12em;color:var(--gold);font-weight:600;margin-bottom:18px}
 .eyebrow::before{content:"";width:22px;height:2px;background:var(--gold);border-radius:2px}
+h1,h2,h3,.brand{font-family:"Songti SC","Noto Serif SC","Source Han Serif SC",Georgia,serif}
 h2{font-size:clamp(30px,4.4vw,48px);line-height:1.2;font-weight:800;letter-spacing:-.01em;margin-bottom:18px}
 .lead{font-size:18px;color:var(--tx2);max-width:680px}
 
 /* 导航 */
-nav{position:sticky;top:0;z-index:50;background:rgba(10,10,13,.72);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid rgba(255,255,255,.05)}
+nav{position:sticky;top:0;z-index:50;background:rgba(250,247,242,.88);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px);border-bottom:1px solid var(--line)}
 nav .wrap{display:flex;align-items:center;height:64px;gap:28px}
 .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;letter-spacing:.02em}
 .logo svg{width:28px;height:28px}
@@ -582,8 +583,8 @@ footer a:hover{color:var(--gold)}
 <nav>
   <div class="wrap">
     <a class="logo" href="#top">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#16161c"/><path d="M18 14h17a10 10 0 0 1 0 20H18zM18 34h19a10 10 0 0 1 0 20H18z" fill="none" stroke="#f5c04a" stroke-width="6" stroke-linejoin="round"/></svg>
-      百搭剪辑
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#b84a27"/><circle cx="30" cy="30" r="14" fill="none" stroke="#faf7f2" stroke-width="5.5"/><path d="M38 38l11 11" stroke="#faf7f2" stroke-width="5.5" stroke-linecap="round"/></svg>
+      千遍剪辑
     </a>
     <div class="links">
       <a href="#how">怎么跑</a>
@@ -592,7 +593,7 @@ footer a:hover{color:var(--gold)}
       <a href="#log">版本记录</a>
       <a href="#faq">常见问题</a>
     </div>
-    <a class="gh" href="https://github.com/CrazyGoudanli/video-clip-sop" target="_blank" rel="noopener">
+    <a class="gh" href="https://github.com/hanchuanguo-beep/video-clip-sop" target="_blank" rel="noopener">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
       GitHub
     </a>
@@ -605,7 +606,7 @@ footer a:hover{color:var(--gold)}
     <div>
       <div class="tag"><i></i>开源免费 · 本地运行 · MIT 协议</div>
       <h1>把录像扔进去，<br><span class="gold">剩下的交给它</span></h1>
-      <p class="sub">百搭剪辑是一个<b>会长成你样子的 AI 剪辑团队</b>：长录像自动转写、挑片段、剪辑、写文案、做封面、多平台定时发布，再用发布数据反过来改进自己。</p>
+      <p class="sub">千遍剪辑是一个<b>会长成你样子的 AI 剪辑团队</b>：长录像自动转写、挑片段、剪辑、写文案、做封面、多平台定时发布，再用发布数据反过来改进自己。</p>
       <div class="copybox">
         <div class="txt" id="short1"></div>
         <button class="btn" data-copy="short"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>复制一句话</span></button>
@@ -617,7 +618,7 @@ footer a:hover{color:var(--gold)}
     </div>
 
     <div class="demo" aria-label="工作台演示动画">
-      <div class="bar"><i></i><i></i><i></i><span>百搭剪辑 · 工作台</span></div>
+      <div class="bar"><i></i><i></i><i></i><span>千遍剪辑 · 工作台</span></div>
       <div class="file" id="dfile"><div class="ic">🎬</div><div><span id="dname">直播回放-2小时.mp4</span><small id="dsub">等待放入收件箱…</small></div></div>
       <ul class="steps" id="dsteps"></ul>
       <div class="plats" id="dplats"><span>抖音</span><span>视频号</span><span>小红书</span><span>B站</span><span>快手</span></div>
@@ -634,7 +635,7 @@ footer a:hover{color:var(--gold)}
     <p class="lead rv">看一个模拟案例：一节 2 小时的直播课，从扔进去到排好发布，再到回收数据。<span style="color:var(--me)">蓝色</span>是等你拍板的地方；途中弹出的<span class="gold">金色卡片</span>，是它的四个本事：全自动、自我迭代、学习能力、数据优化。</p>
     <div class="sim rv" id="sim">
       <div class="simbar">
-        <div class="dots"><i></i><i></i><i></i></div><span>百搭剪辑 · 工作台（模拟案例）</span>
+        <div class="dots"><i></i><i></i><i></i></div><span>千遍剪辑 · 工作台（模拟案例）</span>
         <div class="ctl">
           <div class="toggle sm" id="tg" role="switch" aria-checked="false" tabindex="0"><span>AI 代审</span><span class="sw"></span></div>
           <button class="sbtn" id="pp">⏸ 暂停</button><button class="sbtn" id="rp">↺ 重播</button>
@@ -732,7 +733,7 @@ footer a:hover{color:var(--gold)}
     <p class="quote rv">它不是工具，也不是 Skill。<br>它是一份<span class="gold">任何 AI 都读得懂的说明书</span>，<br>在你手里长成你的版本。</p>
     <div class="rv" style="overflow-x:auto">
       <table class="cmp">
-        <tr><th></th><th>传统软件</th><th>Skill / 插件</th><th class="us">百搭剪辑</th></tr>
+        <tr><th></th><th>传统软件</th><th>Skill / 插件</th><th class="us">千遍剪辑</th></tr>
         <tr><td>本体是什么</td><td>写死的程序代码</td><td>一段教 AI 做某件事的说明</td><td class="us">一整套流程 + 标准 + 工具，全写成 AI 读得懂的文件</td></tr>
         <tr><td>谁来运行</td><td>你自己点按钮</td><td>AI 在对话里调用一下</td><td class="us">你选的 AI Agent 驱动全流程，按时自动接着干</td></tr>
         <tr><td>怎么升级</td><td>等开发者发新版</td><td>手动改说明</td><td class="us">用着用着就长：你的选择和发布数据会变成新标准</td></tr>
@@ -827,17 +828,17 @@ footer a:hover{color:var(--gold)}
 
 <footer>
   <div class="wrap">
-    <div class="by">由 <b>呆胶布</b> 打造 · MIT 协议开源</div>
+    <div class="by">由 <b>美人鱼战士</b> 打造 · MIT 协议开源</div>
     <div class="fl">
-      <a href="https://github.com/CrazyGoudanli/video-clip-sop" target="_blank" rel="noopener">项目仓库</a>
-      <a href="https://github.com/CrazyGoudanli" target="_blank" rel="noopener">GitHub @CrazyGoudanli</a>
-      <a href="https://daijiaobu.com/" target="_blank" rel="noopener">个人网站 daijiaobu.com</a>
+      <a href="https://github.com/hanchuanguo-beep/video-clip-sop" target="_blank" rel="noopener">项目仓库</a>
+      <a href="https://github.com/hanchuanguo-beep" target="_blank" rel="noopener">GitHub @hanchuanguo-beep</a>
+      <a href="https://meirenyuzhanshi.com/" target="_blank" rel="noopener">个人网站 meirenyuzhanshi.com</a>
     </div>
   </div>
 </footer>
 
 <script>
-const REPO="https://github.com/CrazyGoudanli/video-clip-sop";
+const REPO="https://github.com/hanchuanguo-beep/video-clip-sop";
 const SHORT=`请把 ${REPO} 克隆到我的电脑（没有 git 就先帮我装），完整阅读 AGENTS.md，按「第一次启动」帮我部署；需要我本人操作的地方用大白话告诉我，并等我做完再继续。`;
 const FULL=`请把 ${REPO} 克隆到我的电脑（没有 git 就先帮我装），
 进入项目后完整阅读 AGENTS.md，按其中「第一次启动」部署：
